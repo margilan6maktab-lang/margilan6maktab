@@ -1,4 +1,4 @@
-// Unified persistent storage: IndexedDB + optional local server (/api/state) + BroadcastChannel sync
+// Unified central storage: Central server (/api/state) as source of truth + IndexedDB cache + cross-tab sync
 (function (global) {
   'use strict';
 
@@ -12,24 +12,68 @@
 
   let cachedState = null;
   let serverSyncAvailable = null; // null = unknown, true/false after probe
+  let storageStatus = { mode: 'unknown', persistent: null, checked: false };
+  let inFlightSync = null;
+  let lastSyncCheckAt = 0;
+  let idbUnavailable = false;
+
   const listeners = new Set();
   const channel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('rentgen6_sync') : null;
 
   function openDb() {
     return new Promise((resolve, reject) => {
-      if (!global.indexedDB) {
+      if (idbUnavailable || !global.indexedDB) {
+        idbUnavailable = true;
         reject(new Error('IndexedDB unavailable'));
         return;
       }
-      const req = global.indexedDB.open(DB_NAME, DB_VERSION);
-      req.onupgradeneeded = (e) => {
-        const db = e.target.result;
-        if (!db.objectStoreNames.contains(STORE_NAME)) {
-          db.createObjectStore(STORE_NAME);
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (!settled) {
+          settled = true;
+          idbUnavailable = true;
+          reject(new Error('IndexedDB timeout'));
         }
-      };
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => reject(req.error || new Error('IndexedDB open error'));
+      }, 1000);
+      try {
+        const req = global.indexedDB.open(DB_NAME, DB_VERSION);
+        req.onupgradeneeded = (e) => {
+          const db = e.target.result;
+          if (!db.objectStoreNames.contains(STORE_NAME)) {
+            db.createObjectStore(STORE_NAME);
+          }
+        };
+        req.onsuccess = () => {
+          if (!settled) {
+            settled = true;
+            clearTimeout(timer);
+            resolve(req.result);
+          }
+        };
+        req.onerror = () => {
+          if (!settled) {
+            settled = true;
+            idbUnavailable = true;
+            clearTimeout(timer);
+            reject(req.error || new Error('IndexedDB open error'));
+          }
+        };
+        req.onblocked = () => {
+          if (!settled) {
+            settled = true;
+            idbUnavailable = true;
+            clearTimeout(timer);
+            reject(new Error('IndexedDB blocked'));
+          }
+        };
+      } catch (err) {
+        if (!settled) {
+          settled = true;
+          idbUnavailable = true;
+          clearTimeout(timer);
+          reject(err);
+        }
+      }
     });
   }
 
@@ -64,7 +108,6 @@
         req.onerror = () => reject(req.error);
       });
     } catch (_) {
-      // Fallback to localStorage if IndexedDB fails
       try {
         global.localStorage.setItem(key, JSON.stringify(val));
       } catch (__) {
@@ -74,37 +117,126 @@
   }
 
   async function tryFetchServerState() {
-    if (global.location.protocol === 'file:' || serverSyncAvailable === false) return null;
+    if (global.location.protocol === 'file:') {
+      serverSyncAvailable = false;
+      storageStatus = { mode: 'file-protocol', persistent: false, checked: true };
+      return null;
+    }
     try {
       const ctrl = new AbortController();
-      const timer = setTimeout(() => ctrl.abort(), 1800);
-      const res = await fetch('/api/state', { method: 'GET', signal: ctrl.signal, cache: 'no-store' });
+      const timer = setTimeout(() => ctrl.abort(), 15000);
+      const res = await fetch('/api/state?_t=' + Date.now(), {
+        method: 'GET',
+        signal: ctrl.signal,
+        cache: 'no-store'
+      });
       clearTimeout(timer);
-      if (res.ok) {
+
+      const contentType = (res.headers.get('content-type') || '').toLowerCase();
+      if (res.ok && contentType.includes('application/json')) {
         serverSyncAvailable = true;
+        const modeHdr = res.headers.get('x-storage-mode') || 'server';
+        const persHdr = res.headers.get('x-storage-persistent');
+        storageStatus = {
+          mode: modeHdr,
+          persistent: persHdr === null ? true : persHdr !== 'false',
+          checked: true
+        };
         const data = await res.json();
         if (data && data.texts && data.settings) return data;
         return null;
       }
-      serverSyncAvailable = false;
+
+      if (res.status === 404 || res.status === 405 || !contentType.includes('application/json')) {
+        serverSyncAvailable = false;
+        storageStatus = { mode: 'local-only', persistent: false, checked: true };
+      }
       return null;
     } catch (_) {
-      serverSyncAvailable = false;
+      if (serverSyncAvailable === null) {
+        serverSyncAvailable = false;
+        storageStatus = { mode: 'offline', persistent: false, checked: true };
+      }
+      return null;
+    }
+  }
+
+  async function tryFetchStaticSeed() {
+    if (global.location.protocol === 'file:') return null;
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 10000);
+      const res = await fetch('data/db.json?_t=' + Date.now(), {
+        method: 'GET',
+        signal: ctrl.signal,
+        cache: 'no-store'
+      });
+      clearTimeout(timer);
+      if (!res.ok) return null;
+      const text = (await res.text()).replace(/^\uFEFF/, '');
+      const data = JSON.parse(text);
+      if (data && data.texts && data.settings) return data;
+      return null;
+    } catch (_) {
       return null;
     }
   }
 
   async function tryPushServerState(state) {
-    if (global.location.protocol === 'file:' || serverSyncAvailable === false) return;
+    if (global.location.protocol === 'file:') {
+      storageStatus = { mode: 'file-protocol', persistent: false, checked: true };
+      return { ok: false, noBackend: true };
+    }
+
+    let res;
     try {
-      await fetch('/api/state', {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 20000);
+      res = await fetch('/api/state', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(state)
+        body: JSON.stringify(state),
+        signal: ctrl.signal
       });
-    } catch (_) {
-      // Silently stay client-side
+      clearTimeout(timer);
+    } catch (err) {
+      if (serverSyncAvailable) {
+        throw new Error('Markaziy serverga ulanib bölmadi. Iltimos, qayta urinib köring.');
+      }
+      storageStatus = { mode: 'local-only', persistent: false, checked: true };
+      return { ok: false, noBackend: true };
     }
+
+    if (res.ok) {
+      let info = {};
+      try {
+        info = await res.json();
+      } catch (_) {}
+      serverSyncAvailable = true;
+      storageStatus = {
+        mode: info.storage || res.headers.get('x-storage-mode') || 'server',
+        persistent: info.persistent !== false && res.headers.get('x-storage-persistent') !== 'false',
+        checked: true
+      };
+      return { ok: true, persistent: storageStatus.persistent, mode: storageStatus.mode };
+    }
+
+    if (res.status === 404 || res.status === 405) {
+      serverSyncAvailable = false;
+      storageStatus = { mode: 'local-only', persistent: false, checked: true };
+      return { ok: false, noBackend: true };
+    }
+
+    if (res.status === 413) {
+      throw new Error('Yuklangan rasm yoki ma’lumot hajmi juda katta! Kiçikroq rasm tanlang yoki rasm URL manzilini kiriting.');
+    }
+
+    let errMsg = `Server xatoligi (${res.status})`;
+    try {
+      const errJson = await res.json();
+      if (errJson && errJson.error) errMsg = errJson.error;
+    } catch (_) {}
+    throw new Error('Markaziy serverga saqlaşda xatolik: ' + errMsg);
   }
 
   function migrateToV2(state) {
@@ -120,7 +252,6 @@
           state.texts[k].uz = toNew(state.texts[k].uz);
         }
       });
-      // Update VEB-PORTAL -> VEB-SAHIFA if still using default wording
       if (state.texts.heroBadge && /PORTAL/i.test(state.texts.heroBadge.uz || '')) {
         state.texts.heroBadge = defTexts.heroBadge;
       }
@@ -175,6 +306,11 @@
           };
         }
       });
+
+      // Preserve existing schoolFullName as initial Crest caption if aboutBadgeText wasn't saved yet
+      if (!loaded.texts.aboutBadgeText && loaded.texts.schoolFullName) {
+        mergedTexts.aboutBadgeText = { ...mergedTexts.schoolFullName };
+      }
     }
 
     let mergedNews = Array.isArray(loaded.news) ? loaded.news : def.news;
@@ -207,12 +343,18 @@
       });
     }
 
+    const loadedSettings = loaded.settings || {};
+    const mergedSettings = {
+      ...def.settings,
+      ...loadedSettings,
+      heroBgImage: loadedSettings.heroBgImage || def.settings.heroBgImage,
+      aboutBgImage: loadedSettings.aboutBgImage || def.settings.aboutBgImage
+    };
+
     return migrateToV2({
       version: loaded.version || 1,
-      settings: {
-        ...def.settings,
-        ...(loaded.settings || {})
-      },
+      updatedAt: loaded.updatedAt || 0,
+      settings: mergedSettings,
       texts: mergedTexts,
       socials: Array.isArray(loaded.socials) && loaded.socials.length ? loaded.socials : def.socials,
       news: mergedNews,
@@ -233,41 +375,70 @@
 
   async function init() {
     const serverData = await tryFetchServerState();
-    const localData = await idbGet(STATE_KEY);
+    lastSyncCheckAt = Date.now();
 
-    if (serverData && localData) {
-      const sTime = serverData.updatedAt || 0;
-      const lTime = localData.updatedAt || 0;
-      const picked = sTime >= lTime ? serverData : localData;
-      const wasOld = !picked.version || picked.version < 2;
-      cachedState = mergeWithDefaults(picked);
-      if (wasOld) {
-        await idbSet(STATE_KEY, cachedState);
-        if (serverSyncAvailable) await tryPushServerState(cachedState);
-      }
-    } else if (serverData) {
+    if (serverData) {
+      // Central server is always the single source of truth across all browsers/accounts/devices
       const wasOld = !serverData.version || serverData.version < 2;
       cachedState = mergeWithDefaults(serverData);
+      await idbSet(STATE_KEY, cachedState);
       if (wasOld) {
-        await idbSet(STATE_KEY, cachedState);
-        if (serverSyncAvailable) await tryPushServerState(cachedState);
+        try {
+          await tryPushServerState(cachedState);
+        } catch (_) {}
       }
-    } else if (localData) {
-      const wasOld = !localData.version || localData.version < 2;
-      cachedState = mergeWithDefaults(localData);
-      if (wasOld) {
-        await idbSet(STATE_KEY, cachedState);
-      }
-    } else {
-      cachedState = global.SchoolDefaults.createDefaultState();
+      return cachedState;
+    }
+
+    const staticSeed = await tryFetchStaticSeed();
+    const localData = await idbGet(STATE_KEY);
+
+    if (serverSyncAvailable === true) {
+      const seed = staticSeed || localData || global.SchoolDefaults.createDefaultState();
+      cachedState = mergeWithDefaults(seed);
+      await idbSet(STATE_KEY, cachedState);
+      try {
+        await tryPushServerState(cachedState);
+      } catch (_) {}
+      return cachedState;
+    }
+
+    // No central API available (e.g., file:// or static-only server)
+    const fallback = localData || staticSeed || global.SchoolDefaults.createDefaultState();
+    const wasOld = !fallback.version || fallback.version < 2;
+    cachedState = mergeWithDefaults(fallback);
+    if (wasOld || !localData) {
       await idbSet(STATE_KEY, cachedState);
     }
-
-    if (serverSyncAvailable && !serverData) {
-      await tryPushServerState(cachedState);
-    }
-
     return cachedState;
+  }
+
+  async function syncFromServer() {
+    if (global.location.protocol === 'file:') return getState();
+    if (inFlightSync) return inFlightSync;
+
+    inFlightSync = (async () => {
+      const serverData = await tryFetchServerState();
+      lastSyncCheckAt = Date.now();
+      if (serverData) {
+        const merged = mergeWithDefaults(serverData);
+        const changed =
+          !cachedState ||
+          cachedState.updatedAt !== merged.updatedAt ||
+          cachedState.settings.adminUsername !== merged.settings.adminUsername ||
+          cachedState.settings.adminPasswordHash !== merged.settings.adminPasswordHash;
+        cachedState = merged;
+        await idbSet(STATE_KEY, cachedState);
+        if (changed) notifyListeners();
+      }
+      return getState();
+    })();
+
+    try {
+      return await inFlightSync;
+    } finally {
+      inFlightSync = null;
+    }
   }
 
   function getState() {
@@ -279,9 +450,9 @@
 
   async function saveState(nextState) {
     nextState.updatedAt = Date.now();
+    await tryPushServerState(nextState);
     cachedState = nextState;
     await idbSet(STATE_KEY, cachedState);
-    await tryPushServerState(cachedState);
     try {
       global.localStorage.setItem(SYNC_KEY, String(Date.now()));
     } catch (_) {}
@@ -295,6 +466,9 @@
   }
 
   async function updateState(updater) {
+    try {
+      await syncFromServer();
+    } catch (_) {}
     const current = getState();
     const clone = JSON.parse(JSON.stringify(current));
     const updated = (await updater(clone)) || clone;
@@ -306,8 +480,11 @@
     return () => listeners.delete(fn);
   }
 
-  // Listen for updates from other tabs (e.g., Admin tab -> Public tab)
   async function reloadFromDb() {
+    if (global.location.protocol !== 'file:') {
+      await syncFromServer();
+      return;
+    }
     const fresh = await idbGet(STATE_KEY);
     if (fresh) {
       cachedState = mergeWithDefaults(fresh);
@@ -327,6 +504,21 @@
       reloadFromDb();
     }
   });
+
+  function maybeAutoSync() {
+    if (global.location.protocol === 'file:') return;
+    if (Date.now() - lastSyncCheckAt < 4000) return;
+    syncFromServer().catch(() => {});
+  }
+
+  global.addEventListener('focus', maybeAutoSync);
+  if (global.document) {
+    global.document.addEventListener('visibilitychange', () => {
+      if (global.document.visibilityState === 'visible') {
+        maybeAutoSync();
+      }
+    });
+  }
 
   function getLang() {
     try {
@@ -349,7 +541,13 @@
       const token = global.sessionStorage.getItem(AUTH_KEY) || global.localStorage.getItem(AUTH_KEY);
       if (!token) return false;
       const st = getState();
-      return token === st.settings.adminUsername + ':' + st.settings.adminPasswordHash.slice(0, 16);
+      const expected = st.settings.adminUsername + ':' + st.settings.adminPasswordHash.slice(0, 16);
+      if (token !== expected) {
+        global.sessionStorage.removeItem(AUTH_KEY);
+        global.localStorage.removeItem(AUTH_KEY);
+        return false;
+      }
+      return true;
     } catch (_) {
       return false;
     }
@@ -369,6 +567,10 @@
     } catch (_) {}
   }
 
+  function getStorageStatus() {
+    return { ...storageStatus };
+  }
+
   function getPublicTeachers(state) {
     const st = state || getState();
     if (!st.settings || st.settings.showTeachersSection === false) return [];
@@ -385,6 +587,7 @@
 
   global.SchoolStorage = {
     init,
+    syncFromServer,
     getState,
     saveState,
     updateState,
@@ -393,6 +596,7 @@
     setLang,
     isAuthenticated,
     setAuthenticated,
+    getStorageStatus,
     getPublicTeachers
   };
 })(window);

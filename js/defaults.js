@@ -4,6 +4,8 @@
   'use strict';
 
   const DEFAULT_PASSWORD_HASH = global.SchoolUtils.sha256('rentgen2026');
+  const DEFAULT_HERO_BG = 'assets/images/hero-school.jpg';
+  const DEFAULT_ABOUT_BG = 'assets/images/hero-school.jpg';
 
   const UI_STRINGS = {
     uz: {
@@ -245,6 +247,12 @@
         ru: "Государственная общеобразовательная школа № 6 города Маргилана со специализацией по немецкому языку сочетает богатые традиции и современные методики обучения. Наши ученики углублённо изучают немецкий язык, точные науки и достигают высоких результатов на олимпиадах.",
         en: "State Secondary School No. 6 in Margilan, specialized in the German language, combines rich academic traditions with modern teaching methods. Students gain strong proficiency in German, STEM disciplines, and achieve top results in regional and national olympiads.",
         de: "Die Staatliche Allgemeinbildende Schule Nr. 6 in Margilan, mit Schwerpunkt Deutsche Sprache, verbindet reiche Bildungstraditionen mit modernen Lehrmethoden. Schülerinnen und Schüler erlangen solide Deutschkenntnisse, exzellente MINT-Kompetenzen und erzielen Spitzenergebnisse bei Olympiaden."
+      },
+      aboutBadgeText: {
+        uz: "Marğilon şahar nemis tiliga ixtisoslaşgan “Vilgelm Konrad Rentgen” nomidagi 6-davlat umumta’lim maktabi",
+        ru: "Маргиланская государственная общеобразовательная школа № 6 имени Вильгельма Конрада Рентгена со специализацией по немецкому языку",
+        en: "Margilan State General Secondary School No. 6 named after Wilhelm Conrad Röntgen (Specialized in German Language)",
+        de: "Staatliche Allgemeinbildende Schule Nr. 6 Margilan, benannt nach Wilhelm Conrad Röntgen (Schwerpunkt Deutsche Sprache)"
       },
       stat1Value: { uz: "1 280+", ru: "1 280+", en: "1,280+", de: "1 280+" },
       stat1Label: { uz: "Bilimdon öquvçilar", ru: "Учеников в школе", en: "Active Students", de: "Aktive Schüler" },
@@ -518,7 +526,9 @@
       settings: {
         showTeachersSection: true,
         adminUsername: 'admin',
-        adminPasswordHash: DEFAULT_PASSWORD_HASH
+        adminPasswordHash: DEFAULT_PASSWORD_HASH,
+        heroBgImage: DEFAULT_HERO_BG,
+        aboutBgImage: DEFAULT_ABOUT_BG
       },
       texts: createDefaultTexts(),
       socials: createDefaultSocials(),
@@ -529,6 +539,8 @@
   }
 
   global.SchoolDefaults = {
+    DEFAULT_HERO_BG,
+    DEFAULT_ABOUT_BG,
     UI_STRINGS,
     createDefaultTexts,
     createDefaultSocials,

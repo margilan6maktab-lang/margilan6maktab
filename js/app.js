@@ -213,10 +213,14 @@
     renderHome(state) {
       const sortedNews = [...(state.news || [])].sort((a, b) => (b.date || '').localeCompare(a.date || ''));
       const latestNews = sortedNews.slice(0, 3);
+      const heroBg = (state.settings && state.settings.heroBgImage) || 'assets/images/hero-school.jpg';
+      const heroBgCss = String(heroBg).replace(/'/g, '%27');
+      const aboutBg = (state.settings && state.settings.aboutBgImage) || 'assets/images/hero-school.jpg';
+      const crestText = this.txt('aboutBadgeText') || this.txt('schoolFullName');
 
       return `
         <section class="hero">
-          <div class="hero-bg" style="background-image: url('assets/images/hero-school.jpg');"></div>
+          <div class="hero-bg" style="background-image: url('${escapeHtml(heroBgCss)}');"></div>
           <div class="hero-overlay"></div>
           <div class="container hero-content">
             <div class="hero-badge">${icon('graduation')} <span>${escapeHtml(this.txt('heroBadge'))}</span></div>
@@ -260,10 +264,10 @@
               <div class="motto-box">${escapeHtml(this.txt('motto'))}</div>
             </div>
             <div class="about-media">
-              <img src="assets/images/hero-school.jpg" alt="School Building" />
+              <img src="${escapeHtml(aboutBg)}" alt="School Building" />
               <div class="about-media-badge">
                 <img src="assets/images/school-logo.jpg" alt="Crest" />
-                <span>${escapeHtml(this.txt('schoolFullName'))}</span>
+                <span>${escapeHtml(crestText)}</span>
               </div>
             </div>
           </div>

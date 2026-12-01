@@ -4,5 +4,11 @@
     { "source": "/admin", "destination": "/admin/index.html" },
     { "source": "/admin/", "destination": "/admin/index.html" },
     { "source": "/admin/(.*)", "destination": "/admin/index.html" }
-  ]
+  ],
+  "functions": {
+    "api/state.js": {
+      "includeFiles": "data/db.json",
+      "maxDuration": 30
+    }
+  }
 }

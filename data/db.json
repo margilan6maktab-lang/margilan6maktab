@@ -1,9 +1,11 @@
-﻿{
+{
     "version":  2,
     "settings":  {
                      "showTeachersSection":  true,
                      "adminUsername":  "admin",
-                     "adminPasswordHash":  "17a21e9cfb425322d56e2a1ccee3f079a8c73578b68cf38b8202ecea55cfdcac"
+                     "adminPasswordHash":  "17a21e9cfb425322d56e2a1ccee3f079a8c73578b68cf38b8202ecea55cfdcac",
+                     "heroBgImage":  "assets/images/hero-school.jpg",
+                     "aboutBgImage":  "assets/images/hero-school.jpg"
                  },
     "texts":  {
                   "schoolShortName":  {
@@ -137,7 +139,13 @@
                                           "ru":  "© 2026 Школа № 6 г. Маргилан. Все права защищены.",
                                           "en":  "© 2026 Margilan State School No. 6. All rights reserved.",
                                           "de":  "© 2026 Staatliche Schule Nr. 6 Margilan. Alle Rechte vorbehalten."
-                                      }
+                                      },
+                  "aboutBadgeText":  {
+                                         "uz":  "Marğilon şahar nemis tiliga ixtisoslaşgan “Vilgelm Konrad Rentgen” nomidagi 6-davlat umumta’lim maktabi",
+                                         "ru":  "Маргиланская государственная общеобразовательная школа № 6 имени Вильгельма Конрада Рентгена со специализацией по немецкому языку",
+                                         "en":  "Margilan State General Secondary School No. 6 named after Wilhelm Conrad Röntgen (Specialized in German Language)",
+                                         "de":  "Staatliche Allgemeinbildende Schule Nr. 6 Margilan, benannt nach Wilhelm Conrad Röntgen (Schwerpunkt Deutsche Sprache)"
+                                     }
               },
     "socials":  [
                     {

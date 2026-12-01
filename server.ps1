@@ -5,6 +5,7 @@
 $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $DataDir = Join-Path $Root "data"
 $DbFile = Join-Path $DataDir "db.json"
+$Utf8NoBom = New-Object System.Text.UTF8Encoding($false)
 if (!(Test-Path $DataDir)) { New-Item -ItemType Directory -Path $DataDir -Force | Out-Null }
 
 $MimeTypes = @{
@@ -23,12 +24,20 @@ $MimeTypes = @{
   ".webm" = "video/webm"
 }
 
-$Listener = New-Object System.Net.HttpListener
 $Prefix = "http://localhost:$Port/"
+$Listener = New-Object System.Net.HttpListener
 $Listener.Prefixes.Add($Prefix)
-$Listener.Start()
+try {
+  $Listener.Prefixes.Add("http://127.0.0.1:$Port/")
+  $Listener.Start()
+} catch {
+  try { $Listener.Close() } catch {}
+  $Listener = New-Object System.Net.HttpListener
+  $Listener.Prefixes.Add($Prefix)
+  $Listener.Start()
+}
 
-Write-Host "6-maktab (V.K. Rentgen) veb-sahifasi işga tuşdi: $Prefix" -ForegroundColor Green
+Write-Host "6-maktab (V.K. Rentgen) veb-sahifasi ishga tushdi: $Prefix" -ForegroundColor Green
 Write-Host "Admin panel: ${Prefix}admin/#stat" -ForegroundColor Cyan
 
 try {
@@ -40,27 +49,48 @@ try {
 
     try {
       if ($Path -eq "/api/state") {
-        if ($Req.HttpMethod -eq "GET") {
+        $Res.Headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
+        $Res.Headers["Pragma"] = "no-cache"
+        $Res.Headers["X-Storage-Mode"] = "file"
+        $Res.Headers["X-Storage-Persistent"] = "true"
+
+        if ($Req.HttpMethod -eq "OPTIONS") {
+          $Res.StatusCode = 204
+        } elseif ($Req.HttpMethod -eq "GET") {
           if (Test-Path $DbFile) {
-            $Bytes = [System.IO.File]::ReadAllBytes($DbFile)
+            $Text = [System.IO.File]::ReadAllText($DbFile, [System.Text.Encoding]::UTF8).TrimStart([char]0xFEFF)
+            $Bytes = $Utf8NoBom.GetBytes($Text)
             $Res.ContentType = "application/json; charset=utf-8"
             $Res.StatusCode = 200
             $Res.OutputStream.Write($Bytes, 0, $Bytes.Length)
           } else {
-            $Empty = [System.Text.Encoding]::UTF8.GetBytes("null")
+            $Empty = $Utf8NoBom.GetBytes("null")
             $Res.ContentType = "application/json; charset=utf-8"
             $Res.StatusCode = 200
             $Res.OutputStream.Write($Empty, 0, $Empty.Length)
           }
-        } elseif ($Req.HttpMethod -eq "POST") {
+        } elseif ($Req.HttpMethod -eq "POST" -or $Req.HttpMethod -eq "PUT") {
           $Reader = New-Object System.IO.StreamReader($Req.InputStream, [System.Text.Encoding]::UTF8)
           $Body = $Reader.ReadToEnd()
           $Reader.Close()
-          [System.IO.File]::WriteAllText($DbFile, $Body, [System.Text.Encoding]::UTF8)
-          $Ok = [System.Text.Encoding]::UTF8.GetBytes('{"ok":true}')
-          $Res.ContentType = "application/json; charset=utf-8"
-          $Res.StatusCode = 200
-          $Res.OutputStream.Write($Ok, 0, $Ok.Length)
+          $CleanBody = $Body.TrimStart([char]0xFEFF).Trim()
+          if ([string]::IsNullOrWhiteSpace($CleanBody) -or -not ($CleanBody.StartsWith("{") -and $CleanBody.EndsWith("}"))) {
+            $Err = $Utf8NoBom.GetBytes('{"ok":false,"error":"Invalid JSON state payload"}')
+            $Res.ContentType = "application/json; charset=utf-8"
+            $Res.StatusCode = 400
+            $Res.OutputStream.Write($Err, 0, $Err.Length)
+          } else {
+            $TempFile = "$DbFile.tmp"
+            [System.IO.File]::WriteAllText($TempFile, $CleanBody, $Utf8NoBom)
+            [System.IO.File]::Copy($TempFile, $DbFile, $true)
+            Remove-Item $TempFile -Force -ErrorAction SilentlyContinue
+            $Ok = $Utf8NoBom.GetBytes('{"ok":true,"persistent":true,"storage":"file"}')
+            $Res.ContentType = "application/json; charset=utf-8"
+            $Res.StatusCode = 200
+            $Res.OutputStream.Write($Ok, 0, $Ok.Length)
+          }
+        } else {
+          $Res.StatusCode = 405
         }
         $Res.Close()
         continue
@@ -92,11 +122,16 @@ try {
         $Res.OutputStream.Write($Bytes, 0, $Bytes.Length)
       } else {
         $Res.StatusCode = 404
-        $NotFound = [System.Text.Encoding]::UTF8.GetBytes("404 Not Found")
+        $NotFound = $Utf8NoBom.GetBytes("404 Not Found")
         $Res.OutputStream.Write($NotFound, 0, $NotFound.Length)
       }
     } catch {
       $Res.StatusCode = 500
+      try {
+        $ErrBytes = $Utf8NoBom.GetBytes('{"ok":false,"error":"Internal server error"}')
+        $Res.ContentType = "application/json; charset=utf-8"
+        $Res.OutputStream.Write($ErrBytes, 0, $ErrBytes.Length)
+      } catch {}
     } finally {
       try { $Res.Close() } catch {}
     }

@@ -12,7 +12,12 @@
     readFileAsDataUrl
   } = global.SchoolUtils;
   const { icon } = global.SchoolIcons;
-  const { createDefaultTexts, createDefaultSocials } = global.SchoolDefaults;
+  const {
+    DEFAULT_HERO_BG,
+    DEFAULT_ABOUT_BG,
+    createDefaultTexts,
+    createDefaultSocials
+  } = global.SchoolDefaults;
   const { translateAll } = global.SchoolTranslator;
   const Storage = global.SchoolStorage;
 
@@ -30,6 +35,8 @@
     customCategoryText: '',
     editingTeacherId: null,
     textFilter: '',
+    heroBgDraft: null,
+    aboutBgDraft: null,
 
     async mount(rootEl) {
       this.root = rootEl;
@@ -39,6 +46,11 @@
       global.addEventListener('hashchange', () => {
         this.syncTabFromHash();
         this.render();
+      });
+      Storage.subscribe(() => {
+        if (!Storage.isAuthenticated()) {
+          this.render();
+        }
       });
       this.render();
     },
@@ -58,8 +70,26 @@
       this.sidebarOpen = false;
       this.editingNewsId = null;
       this.newsDraft = null;
+      this.heroBgDraft = null;
+      this.aboutBgDraft = null;
       global.location.hash = '#' + tab;
       this.render();
+    },
+
+    async safeUpdateState(updater, successMsg) {
+      try {
+        await Storage.updateState(updater);
+        const status = Storage.getStorageStatus ? Storage.getStorageStatus() : { persistent: true };
+        if (status.checked && status.persistent === false) {
+          this.toast((successMsg ? successMsg + ' — ' : '') + 'Diqqat: Markaziy saqlaş ulanmagan, özgarış faqat vaqtinça saqlandi!', true);
+        } else if (successMsg) {
+          this.toast(successMsg);
+        }
+        return true;
+      } catch (err) {
+        this.toast((err && err.message) || 'Ma’lumotlarni markaziy serverga saqlaşda xatolik!', true);
+        return false;
+      }
     },
 
     toast(message, isError = false) {
@@ -109,10 +139,15 @@
       `;
 
       const form = this.root.querySelector('#adminLoginForm');
-      form.addEventListener('submit', (e) => {
+      form.addEventListener('submit', async (e) => {
         e.preventDefault();
         const user = this.root.querySelector('#loginUser').value.trim();
         const pass = this.root.querySelector('#loginPass').value;
+        const submitBtn = form.querySelector('button[type="submit"]');
+        if (submitBtn) submitBtn.disabled = true;
+        try {
+          if (Storage.syncFromServer) await Storage.syncFromServer();
+        } catch (_) {}
         const st = Storage.getState();
         const hash = sha256(pass);
 
@@ -653,6 +688,7 @@
         motto: 'Maktab şiori',
         aboutTitle: '“Maktab haqida” sarlavhasi',
         aboutDesc: '“Maktab haqida” asosiy matni',
+        aboutBadgeText: '“Crest” bloki yozuvi (Maktab nomi/matni)',
         stat1Value: '1-körsatkiç raqami',
         stat1Label: '1-körsatkiç nomi',
         stat2Value: '2-körsatkiç raqami',
@@ -673,8 +709,56 @@
         (k) => !this.textFilter || fieldLabels[k].toLowerCase().includes(this.textFilter.toLowerCase()) || k.toLowerCase().includes(this.textFilter.toLowerCase())
       );
 
+      const settings = state.settings || {};
+      const heroBgVal = this.heroBgDraft !== null ? this.heroBgDraft : (settings.heroBgImage || DEFAULT_HERO_BG);
+      const aboutBgVal = this.aboutBgDraft !== null ? this.aboutBgDraft : (settings.aboutBgImage || DEFAULT_ABOUT_BG);
+
       return `
         <form id="textsAndSocialsForm">
+          <div class="admin-card">
+            <div class="admin-card-header">
+              <div>
+                <h3 class="admin-card-title">Boş sahifa (Hero) va “Crest” bloki orqa fon rasmlari</h3>
+                <div style="font-size:0.84rem; color:var(--slate-500);">Asosiy qism va “Crest” bloki orqa fon rasmlarini fayl yuklaş yoki URL orqali almaştiriş.</div>
+              </div>
+              <button type="submit" class="btn btn-primary btn-sm">${icon('check')} Rasmlarni saqlaş</button>
+            </div>
+
+            <div class="panel-grid-2" style="margin-bottom:0;">
+              <div class="text-editor-row" style="margin-bottom:0;">
+                <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:10px; flex-wrap:wrap;">
+                  <strong style="font-size:0.92rem;">Asosiy (Hero) orqa fon rasmi</strong>
+                  <button type="button" class="btn btn-outline btn-sm" id="btnResetHeroBg">Asl rasmga qaytarış</button>
+                </div>
+                <img id="heroBgPreview" src="${escapeHtml(heroBgVal || DEFAULT_HERO_BG)}" alt="Hero fon rasmi" style="width:100%; height:170px; object-fit:cover; border-radius:10px; border:1px solid var(--slate-200); margin-bottom:12px;" />
+                <label class="dropzone" style="display:block; padding:14px 12px; margin-bottom:10px;">
+                  ${icon('upload')}
+                  <div style="font-weight:600; font-size:0.86rem;">Kompyuterdan rasm yuklaş</div>
+                  <div style="font-size:0.75rem; color:var(--slate-500);">JPG, PNG, WebP</div>
+                  <input type="file" id="heroBgFile" accept="image/*" class="hidden" />
+                </label>
+                <label class="form-label" for="heroBgUrl">Yoki rasm URL manzili</label>
+                <input type="text" class="input-control" id="heroBgUrl" value="${escapeHtml(heroBgVal)}" placeholder="${escapeHtml(DEFAULT_HERO_BG)} yoki https://..." />
+              </div>
+
+              <div class="text-editor-row" style="margin-bottom:0;">
+                <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:10px; flex-wrap:wrap;">
+                  <strong style="font-size:0.92rem;">“Crest” bloki orqa fon rasmi</strong>
+                  <button type="button" class="btn btn-outline btn-sm" id="btnResetAboutBg">Asl rasmga qaytarış</button>
+                </div>
+                <img id="aboutBgPreview" src="${escapeHtml(aboutBgVal || DEFAULT_ABOUT_BG)}" alt="Crest bloki fon rasmi" style="width:100%; height:170px; object-fit:cover; border-radius:10px; border:1px solid var(--slate-200); margin-bottom:12px;" />
+                <label class="dropzone" style="display:block; padding:14px 12px; margin-bottom:10px;">
+                  ${icon('upload')}
+                  <div style="font-weight:600; font-size:0.86rem;">Kompyuterdan rasm yuklaş</div>
+                  <div style="font-size:0.75rem; color:var(--slate-500);">JPG, PNG, WebP</div>
+                  <input type="file" id="aboutBgFile" accept="image/*" class="hidden" />
+                </label>
+                <label class="form-label" for="aboutBgUrl">Yoki rasm URL manzili</label>
+                <input type="text" class="input-control" id="aboutBgUrl" value="${escapeHtml(aboutBgVal)}" placeholder="${escapeHtml(DEFAULT_ABOUT_BG)} yoki https://..." />
+              </div>
+            </div>
+          </div>
+
           <div class="admin-card">
             <div class="admin-card-header">
               <div>
@@ -725,8 +809,8 @@
 
             ${keys
               .map((k) => {
-                const val = texts[k] || { uz: '', ru: '', en: '' };
-                const isLong = k === 'aboutDesc' || k === 'heroSubtitle' || k === 'footerDesc';
+                const val = texts[k] || { uz: '', ru: '', en: '', de: '' };
+                const isLong = k === 'aboutDesc' || k === 'heroSubtitle' || k === 'footerDesc' || k === 'aboutBadgeText';
                 return `
                   <div class="text-editor-row">
                     <div style="display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap;">
@@ -889,14 +973,15 @@
           photo: uploadedPhoto,
           visible: modal.querySelector('#tVisible').checked
         };
-        await Storage.updateState((st) => {
+        const ok = await this.safeUpdateState((st) => {
           const idx = st.teachers.findIndex((x) => x.id === updatedTeacher.id);
           if (idx >= 0) st.teachers[idx] = updatedTeacher;
           else st.teachers.unshift(updatedTeacher);
-        });
-        modal.remove();
-        this.toast('Öqituvçi ma’lumotlari saqlandi');
-        this.render();
+        }, 'Öqituvçi ma’lumotlari saqlandi');
+        if (ok) {
+          modal.remove();
+          this.render();
+        }
       });
 
       document.body.appendChild(modal);
@@ -1042,21 +1127,17 @@
       });
 
       modal.querySelector('#btnExcelAppend').addEventListener('click', async () => {
-        await Storage.updateState((st) => {
+        const ok = await this.safeUpdateState((st) => {
           st.teachers = [...rows, ...(st.teachers || [])];
-        });
-        modal.remove();
-        this.toast(`${rows.length} ta öqituvçi röyxatga qöşildi!`);
-        this.render();
+        }, `${rows.length} ta öqituvçi röyxatga qöşildi!`);
+        if (ok) { modal.remove(); this.render(); }
       });
 
       modal.querySelector('#btnExcelReplace').addEventListener('click', async () => {
-        await Storage.updateState((st) => {
+        const ok = await this.safeUpdateState((st) => {
           st.teachers = rows;
-        });
-        modal.remove();
-        this.toast(`Öqituvçilar bazasi ${rows.length} ta yozuv bilan yangilandi!`);
-        this.render();
+        }, `Öqituvçilar bazasi ${rows.length} ta yozuv bilan yangilandi!`);
+        if (ok) { modal.remove(); this.render(); }
       });
 
       document.body.appendChild(modal);
@@ -1101,6 +1182,17 @@
       else bodyHtml = this.renderStatTab(state);
 
       const currentTitle = (menu.find((m) => m.id === this.tab) || menu[0]).label;
+      const stStatus = Storage.getStorageStatus ? Storage.getStorageStatus() : { persistent: true, checked: false };
+      let storageWarningHtml = '';
+      if (stStatus.checked && stStatus.persistent === false) {
+        let warnText = 'Diqqat: Markaziy server (/api/state) topilmadi. Özgarışlar faqat uşbu brauzer xotirasida saqlanmoqda.';
+        if (stStatus.mode === 'file-protocol') {
+          warnText = 'Diqqat: Sayt mahalliy fayl (file://) sifatida oçilgan. Umumiy saqlaş uçun serverni (start-server.bat / server.ps1) işga tuşiring.';
+        } else if (stStatus.mode === 'tmp') {
+          warnText = 'Diqqat: Vercel bulutli saqlaş (BLOB_READ_WRITE_TOKEN yoki KV_REST_API_URL) ulanmagan. Özgarışlar doimiy saqlanişi uçun Vercel Blob yoki KV ulang.';
+        }
+        storageWarningHtml = `<div class="alert-error" style="margin-bottom:18px;">${escapeHtml(warnText)}</div>`;
+      }
 
       this.root.innerHTML = `
         <div class="admin-layout">
@@ -1147,6 +1239,7 @@
               </div>
             </header>
             <div class="admin-content">
+              ${storageWarningHtml}
               ${bodyHtml}
             </div>
           </div>
@@ -1186,9 +1279,8 @@
         btn.addEventListener('click', async () => {
           if (!confirm('Uşbu postni öçirişni tasdiqlaysizmi?')) return;
           const id = btn.getAttribute('data-del-news');
-          await Storage.updateState((st) => { st.news = st.news.filter((n) => n.id !== id); });
-          this.toast('Post öçirildi');
-          this.render();
+          const ok = await this.safeUpdateState((st) => { st.news = st.news.filter((n) => n.id !== id); }, 'Post öçirildi');
+          if (ok) this.render();
         });
       });
 
@@ -1368,16 +1460,16 @@
           }
 
           const finalPost = this.newsDraft;
-          await Storage.updateState((st) => {
+          const ok = await this.safeUpdateState((st) => {
             const idx = st.news.findIndex((x) => x.id === finalPost.id);
             if (idx >= 0) st.news[idx] = finalPost;
             else st.news.unshift(finalPost);
-          });
+          }, 'Yangilik muvaffaqiyatli saqlandi!');
+          if (!ok) return;
           this.newsDraft = null;
           this.editingNewsId = null;
           this.isCustomCategory = false;
           this.customCategoryText = '';
-          this.toast('Yangilik muvaffaqiyatli saqlandi!');
           this.render();
         });
       }
@@ -1413,26 +1505,27 @@
       if (globalTchToggle) {
         globalTchToggle.addEventListener('change', async (e) => {
           const checked = e.target.checked;
-          await Storage.updateState((st) => { st.settings.showTeachersSection = checked; });
-          this.toast(checked ? 'Öqituvçilar bölimi sahifada yoqildi' : 'Öqituvçilar bölimi sahifadan yaşirildi');
+          const ok = await this.safeUpdateState(
+            (st) => { st.settings.showTeachersSection = checked; },
+            checked ? 'Öqituvçilar bölimi sahifada yoqildi' : 'Öqituvçilar bölimi sahifadan yaşirildi'
+          );
+          if (!ok) this.render();
         });
       }
 
       const showAllBtn = this.root.querySelector('#btnShowAllTeachers');
       if (showAllBtn) {
         showAllBtn.addEventListener('click', async () => {
-          await Storage.updateState((st) => { st.teachers.forEach((t) => (t.visible = true)); });
-          this.toast('Barça öqituvçilar körinadigan qilindi');
-          this.render();
+          const ok = await this.safeUpdateState((st) => { st.teachers.forEach((t) => (t.visible = true)); }, 'Barça öqituvçilar körinadigan qilindi');
+          if (ok) this.render();
         });
       }
 
       const hideAllBtn = this.root.querySelector('#btnHideAllTeachers');
       if (hideAllBtn) {
         hideAllBtn.addEventListener('click', async () => {
-          await Storage.updateState((st) => { st.teachers.forEach((t) => (t.visible = false)); });
-          this.toast('Barça öqituvçilar sahifadan yaşirildi');
-          this.render();
+          const ok = await this.safeUpdateState((st) => { st.teachers.forEach((t) => (t.visible = false)); }, 'Barça öqituvçilar sahifadan yaşirildi');
+          if (ok) this.render();
         });
       }
 
@@ -1451,11 +1544,11 @@
         chk.addEventListener('change', async () => {
           const id = chk.getAttribute('data-toggle-teacher');
           const vis = chk.checked;
-          await Storage.updateState((st) => {
+          const ok = await this.safeUpdateState((st) => {
             const t = st.teachers.find((x) => x.id === id);
             if (t) t.visible = vis;
-          });
-          this.toast(vis ? 'Ustoz sahifada körinadi' : 'Ustoz sahifadan yaşirildi');
+          }, vis ? 'Ustoz sahifada körinadi' : 'Ustoz sahifadan yaşirildi');
+          if (!ok) this.render();
         });
       });
 
@@ -1470,9 +1563,8 @@
         btn.addEventListener('click', async () => {
           if (!confirm('Uşbu öqituvçini bazadan öçirasizmi?')) return;
           const id = btn.getAttribute('data-del-teacher');
-          await Storage.updateState((st) => { st.teachers = st.teachers.filter((x) => x.id !== id); });
-          this.toast('Öqituvçi öçirildi');
-          this.render();
+          const ok = await this.safeUpdateState((st) => { st.teachers = st.teachers.filter((x) => x.id !== id); }, 'Öqituvçi öçirildi');
+          if (ok) this.render();
         });
       });
 
@@ -1498,9 +1590,8 @@
             });
           }
 
-          await Storage.updateState((st) => { st.gallery = [...newItems, ...(st.gallery || [])]; });
-          this.toast(`${newItems.length} ta rasm galereyaga qöşildi!`);
-          this.render();
+          const ok = await this.safeUpdateState((st) => { st.gallery = [...newItems, ...(st.gallery || [])]; }, `${newItems.length} ta rasm galereyaga qöşildi!`);
+          if (ok) this.render();
         });
       }
 
@@ -1508,16 +1599,79 @@
         btn.addEventListener('click', async () => {
           if (!confirm('Rasmni galereyadan öçirasizmi?')) return;
           const id = btn.getAttribute('data-del-gallery');
-          await Storage.updateState((st) => { st.gallery = st.gallery.filter((g) => g.id !== id); });
-          this.toast('Rasm öçirildi');
-          this.render();
+          const ok = await this.safeUpdateState((st) => { st.gallery = st.gallery.filter((g) => g.id !== id); }, 'Rasm öçirildi');
+          if (ok) this.render();
         });
       });
 
       // Texts & Socials Tab Events
+      const heroBgUrlEl = this.root.querySelector('#heroBgUrl');
+      const heroBgPreviewEl = this.root.querySelector('#heroBgPreview');
+      const heroBgFileEl = this.root.querySelector('#heroBgFile');
+      const resetHeroBgBtn = this.root.querySelector('#btnResetHeroBg');
+
+      const aboutBgUrlEl = this.root.querySelector('#aboutBgUrl');
+      const aboutBgPreviewEl = this.root.querySelector('#aboutBgPreview');
+      const aboutBgFileEl = this.root.querySelector('#aboutBgFile');
+      const resetAboutBgBtn = this.root.querySelector('#btnResetAboutBg');
+
+      if (heroBgUrlEl) {
+        heroBgUrlEl.addEventListener('input', () => {
+          this.heroBgDraft = heroBgUrlEl.value;
+          if (heroBgPreviewEl) heroBgPreviewEl.src = heroBgUrlEl.value.trim() || DEFAULT_HERO_BG;
+        });
+      }
+      if (heroBgFileEl) {
+        heroBgFileEl.addEventListener('change', async (e) => {
+          const file = e.target.files[0];
+          if (!file) return;
+          const dataUrl = await compressImageFile(file, 1400, 0.80);
+          this.heroBgDraft = dataUrl;
+          if (heroBgUrlEl) heroBgUrlEl.value = dataUrl;
+          if (heroBgPreviewEl) heroBgPreviewEl.src = dataUrl;
+          this.toast('Hero rasmi yuklandi — “Saqlaş” tugmasini bosing');
+        });
+      }
+      if (resetHeroBgBtn) {
+        resetHeroBgBtn.addEventListener('click', () => {
+          this.heroBgDraft = DEFAULT_HERO_BG;
+          if (heroBgUrlEl) heroBgUrlEl.value = DEFAULT_HERO_BG;
+          if (heroBgPreviewEl) heroBgPreviewEl.src = DEFAULT_HERO_BG;
+          this.toast('Asl Hero rasmi tanlandi — “Saqlaş” tugmasini bosing');
+        });
+      }
+
+      if (aboutBgUrlEl) {
+        aboutBgUrlEl.addEventListener('input', () => {
+          this.aboutBgDraft = aboutBgUrlEl.value;
+          if (aboutBgPreviewEl) aboutBgPreviewEl.src = aboutBgUrlEl.value.trim() || DEFAULT_ABOUT_BG;
+        });
+      }
+      if (aboutBgFileEl) {
+        aboutBgFileEl.addEventListener('change', async (e) => {
+          const file = e.target.files[0];
+          if (!file) return;
+          const dataUrl = await compressImageFile(file, 1400, 0.80);
+          this.aboutBgDraft = dataUrl;
+          if (aboutBgUrlEl) aboutBgUrlEl.value = dataUrl;
+          if (aboutBgPreviewEl) aboutBgPreviewEl.src = dataUrl;
+          this.toast('Crest bloki rasmi yuklandi — “Saqlaş” tugmasini bosing');
+        });
+      }
+      if (resetAboutBgBtn) {
+        resetAboutBgBtn.addEventListener('click', () => {
+          this.aboutBgDraft = DEFAULT_ABOUT_BG;
+          if (aboutBgUrlEl) aboutBgUrlEl.value = DEFAULT_ABOUT_BG;
+          if (aboutBgPreviewEl) aboutBgPreviewEl.src = DEFAULT_ABOUT_BG;
+          this.toast('Asl Crest bloki rasmi tanlandi — “Saqlaş” tugmasini bosing');
+        });
+      }
+
       const textSearch = this.root.querySelector('#textFieldSearch');
       if (textSearch) {
         textSearch.addEventListener('input', (e) => {
+          if (heroBgUrlEl) this.heroBgDraft = heroBgUrlEl.value;
+          if (aboutBgUrlEl) this.aboutBgDraft = aboutBgUrlEl.value;
           this.textFilter = e.target.value;
           const pos = e.target.selectionStart;
           this.render();
@@ -1548,12 +1702,11 @@
       if (resetTextsBtn) {
         resetTextsBtn.addEventListener('click', async () => {
           if (!confirm('Sahifadagi barça matnlar va ijtimoiy tarmoq havolalarini asl holatiga qaytarasizmi?')) return;
-          await Storage.updateState((st) => {
+          const ok = await this.safeUpdateState((st) => {
             st.texts = createDefaultTexts();
             st.socials = createDefaultSocials();
-          });
-          this.toast('Matnlar asl holatiga qaytarildi');
-          this.render();
+          }, 'Matnlar asl holatiga qaytarildi');
+          if (ok) this.render();
         });
       }
 
@@ -1561,7 +1714,11 @@
       if (textsForm) {
         textsForm.addEventListener('submit', async (e) => {
           e.preventDefault();
-          await Storage.updateState((st) => {
+          const nextHeroBg = heroBgUrlEl ? (heroBgUrlEl.value.trim() || DEFAULT_HERO_BG) : null;
+          const nextAboutBg = aboutBgUrlEl ? (aboutBgUrlEl.value.trim() || DEFAULT_ABOUT_BG) : null;
+          const ok = await this.safeUpdateState((st) => {
+            if (nextHeroBg !== null) st.settings.heroBgImage = nextHeroBg;
+            if (nextAboutBg !== null) st.settings.aboutBgImage = nextAboutBg;
             st.socials = (st.socials || []).map((s) => {
               const urlEl = textsForm.querySelector(`[data-social-url="${s.id}"]`);
               const enEl = textsForm.querySelector(`[data-social-enabled="${s.id}"]`);
@@ -1577,8 +1734,11 @@
               if (!st.texts[k]) st.texts[k] = { uz: '', ru: '', en: '', de: '' };
               st.texts[k][lang] = el.value;
             });
-          });
-          this.toast('Sahifa matnlari va ijtimoiy tarmoqlar saqlandi!');
+          }, 'Sahifa matnlari, rasmlari va ijtimoiy tarmoqlar saqlandi!');
+          if (ok) {
+            this.heroBgDraft = null;
+            this.aboutBgDraft = null;
+          }
         });
       }
 
@@ -1592,7 +1752,17 @@
           const newPass = secForm.querySelector('#secNewPass').value;
           const confPass = secForm.querySelector('#secConfirmPass').value;
 
-          if (sha256(curPass) !== state.settings.adminPasswordHash) {
+          if (!newUser) {
+            this.toast('Login böş bölişi mumkin emas!', true);
+            return;
+          }
+
+          try {
+            if (Storage.syncFromServer) await Storage.syncFromServer();
+          } catch (_) {}
+
+          const latestState = Storage.getState();
+          if (sha256(curPass) !== latestState.settings.adminPasswordHash) {
             this.toast('Joriy parol notöğri!', true);
             return;
           }
@@ -1601,13 +1771,14 @@
             return;
           }
 
-          await Storage.updateState((st) => {
+          const ok = await this.safeUpdateState((st) => {
             st.settings.adminUsername = newUser;
             st.settings.adminPasswordHash = sha256(newPass);
-          });
+          }, 'Login va parol muvaffaqiyatli yangilandi!');
+          if (!ok) return;
+
           Storage.setAuthenticated(true);
           secForm.reset();
-          this.toast('Login va parol muvaffaqiyatli yangilandi!');
           this.render();
         });
       }
