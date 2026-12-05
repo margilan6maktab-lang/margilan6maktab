@@ -48,6 +48,7 @@
 html {
   scroll-behavior: smooth;
   font-size: 16px;
+  overflow-x: hidden;
 }
 
 body {
@@ -57,9 +58,11 @@ body {
   background: var(--slate-50);
   line-height: 1.6;
   -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
+  width: 100%;
 }
 
-img, video {
+img, video, iframe {
   max-width: 100%;
   display: block;
 }
@@ -107,12 +110,14 @@ button, input, select, textarea {
   align-items: center;
   gap: 18px;
   color: var(--slate-300);
+  min-width: 0;
 }
 
 .topbar-meta-item {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
 }
 
 .topbar-meta-item svg {
@@ -183,7 +188,8 @@ button, input, select, textarea {
   display: flex;
   align-items: center;
   gap: 12px;
-  flex-shrink: 0;
+  flex-shrink: 1;
+  min-width: 0;
 }
 
 .brand-logo {
@@ -199,6 +205,7 @@ button, input, select, textarea {
 .brand-text {
   display: flex;
   flex-direction: column;
+  min-width: 0;
 }
 
 .brand-title {
@@ -207,6 +214,8 @@ button, input, select, textarea {
   color: var(--anthracite-900);
   line-height: 1.2;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .brand-sub {
@@ -215,6 +224,8 @@ button, input, select, textarea {
   font-weight: 600;
   letter-spacing: 0.02em;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .nav-links {
@@ -1245,6 +1256,61 @@ button, input, select, textarea {
   color: var(--slate-500);
 }
 
+
+/* Share block (news modal) */
+.share-box {
+  margin-top: 22px;
+  padding-top: 18px;
+  border-top: 1px solid var(--slate-200);
+}
+.share-box-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 700;
+  color: var(--anthracite-900);
+  margin-bottom: 12px;
+}
+.share-box-title svg { width: 18px; height: 18px; color: var(--blue-700); }
+.share-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.share-btn {
+  padding: 9px 14px;
+  font-size: 0.86rem;
+}
+.share-url-row { display: flex; gap: 10px; }
+.share-url-input {
+  width: 100%;
+  min-width: 0;
+  font-size: 0.84rem;
+  color: var(--slate-600);
+  background: var(--slate-50);
+}
+.public-toast {
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  z-index: 300;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 16px;
+  border-radius: 12px;
+  background: #0f766e;
+  color: #fff;
+  box-shadow: var(--shadow-lg);
+  font-weight: 600;
+  font-size: 0.9rem;
+}
+.public-toast svg { width: 18px; height: 18px; }
+@media (max-width: 720px) {
+  .share-actions .share-btn { width: 100%; justify-content: center; }
+  .public-toast { left: 14px; right: 14px; bottom: 14px; justify-content: center; }
+}
 /* Lightbox */
 .lightbox-img {
   max-width: 92vw;
@@ -1294,6 +1360,32 @@ button, input, select, textarea {
   .topbar-meta {
     display: none;
   }
+  .topbar-inner {
+    justify-content: center;
+  }
+  .topbar-socials {
+    justify-content: center;
+  }
+  .topbar-socials-label {
+    display: none;
+  }
+  .header-inner {
+    gap: 10px;
+  }
+  .brand {
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+  .brand-title {
+    font-size: 0.9rem;
+    white-space: normal;
+    line-height: 1.25;
+    overflow: visible;
+    text-overflow: unset;
+  }
+  .brand-sub {
+    display: none;
+  }
   .stats-grid {
     grid-template-columns: repeat(2, 1fr);
   }
@@ -1306,22 +1398,41 @@ button, input, select, textarea {
   .footer-grid {
     grid-template-columns: 1fr;
   }
+  .toolbar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .search-box {
+    max-width: none;
+    min-width: 0;
+    width: 100%;
+  }
   .hero-content {
     padding: 48px 0 92px;
   }
-  .brand-title {
-    font-size: 0.9rem;
+  .section-header {
+    align-items: flex-start;
   }
-  .brand-sub {
-    display: none;
+  .map-card-footer {
+    flex-direction: column;
+    align-items: flex-start;
   }
 }
 
 @media (max-width: 460px) {
+  .container {
+    padding: 0 14px;
+  }
   .teachers-grid {
     grid-template-columns: 1fr;
   }
   .stats-grid {
     grid-template-columns: 1fr;
+  }
+  .hero-actions .btn {
+    width: 100%;
+  }
+  .news-thumb {
+    height: 190px;
   }
 }

@@ -351,6 +351,19 @@
       aboutBgImage: loadedSettings.aboutBgImage || def.settings.aboutBgImage
     };
 
+    const defAnalytics = (global.SchoolDefaults.createDefaultAnalytics && global.SchoolDefaults.createDefaultAnalytics()) || { daily: {}, monthly: {}, yearly: {}, sections: { daily: {}, monthly: {}, yearly: {} } };
+    const la = loaded.analytics || {};
+    const mergedAnalytics = {
+      daily: la.daily && typeof la.daily === 'object' ? la.daily : defAnalytics.daily,
+      monthly: la.monthly && typeof la.monthly === 'object' ? la.monthly : defAnalytics.monthly,
+      yearly: la.yearly && typeof la.yearly === 'object' ? la.yearly : defAnalytics.yearly,
+      sections: {
+        daily: (la.sections && la.sections.daily && typeof la.sections.daily === 'object') ? la.sections.daily : defAnalytics.sections.daily,
+        monthly: (la.sections && la.sections.monthly && typeof la.sections.monthly === 'object') ? la.sections.monthly : defAnalytics.sections.monthly,
+        yearly: (la.sections && la.sections.yearly && typeof la.sections.yearly === 'object') ? la.sections.yearly : defAnalytics.sections.yearly
+      }
+    };
+
     return migrateToV2({
       version: loaded.version || 1,
       updatedAt: loaded.updatedAt || 0,
@@ -359,7 +372,8 @@
       socials: Array.isArray(loaded.socials) && loaded.socials.length ? loaded.socials : def.socials,
       news: mergedNews,
       teachers: Array.isArray(loaded.teachers) ? loaded.teachers : def.teachers,
-      gallery: mergedGallery
+      gallery: mergedGallery,
+      analytics: mergedAnalytics
     });
   }
 
@@ -585,6 +599,50 @@
       }));
   }
 
+  function ensureAnalytics(state) {
+    const def = (global.SchoolDefaults.createDefaultAnalytics && global.SchoolDefaults.createDefaultAnalytics()) || { daily:{},monthly:{},yearly:{},sections:{daily:{},monthly:{},yearly:{}} };
+    if (!state.analytics || typeof state.analytics !== 'object') state.analytics = def;
+    state.analytics.daily = state.analytics.daily && typeof state.analytics.daily === 'object' ? state.analytics.daily : {};
+    state.analytics.monthly = state.analytics.monthly && typeof state.analytics.monthly === 'object' ? state.analytics.monthly : {};
+    state.analytics.yearly = state.analytics.yearly && typeof state.analytics.yearly === 'object' ? state.analytics.yearly : {};
+    state.analytics.sections = state.analytics.sections && typeof state.analytics.sections === 'object' ? state.analytics.sections : {};
+    state.analytics.sections.daily = state.analytics.sections.daily && typeof state.analytics.sections.daily === 'object' ? state.analytics.sections.daily : {};
+    state.analytics.sections.monthly = state.analytics.sections.monthly && typeof state.analytics.sections.monthly === 'object' ? state.analytics.sections.monthly : {};
+    state.analytics.sections.yearly = state.analytics.sections.yearly && typeof state.analytics.sections.yearly === 'object' ? state.analytics.sections.yearly : {};
+    return state.analytics;
+  }
+
+  async function trackAnalytics(sectionId, isNewVisit) {
+    try {
+      const now = new Date();
+      const y = String(now.getFullYear());
+      const m = String(now.getMonth() + 1).padStart(2, '0');
+      const d = String(now.getDate()).padStart(2, '0');
+      const dayKey = `${y}-${m}-${d}`;
+      const monthKey = `${y}-${m}`;
+      const yearKey = y;
+      const section = sectionId || 'home';
+
+      await updateState((st) => {
+        const a = ensureAnalytics(st);
+        if (isNewVisit) {
+          a.daily[dayKey] = (Number(a.daily[dayKey]) || 0) + 1;
+          a.monthly[monthKey] = (Number(a.monthly[monthKey]) || 0) + 1;
+          a.yearly[yearKey] = (Number(a.yearly[yearKey]) || 0) + 1;
+        }
+        if (!a.sections.daily[dayKey]) a.sections.daily[dayKey] = {};
+        if (!a.sections.monthly[monthKey]) a.sections.monthly[monthKey] = {};
+        if (!a.sections.yearly[yearKey]) a.sections.yearly[yearKey] = {};
+        a.sections.daily[dayKey][section] = (Number(a.sections.daily[dayKey][section]) || 0) + 1;
+        a.sections.monthly[monthKey][section] = (Number(a.sections.monthly[monthKey][section]) || 0) + 1;
+        a.sections.yearly[yearKey][section] = (Number(a.sections.yearly[yearKey][section]) || 0) + 1;
+        return st;
+      });
+    } catch (_) {
+      // Analytics should never break the public site
+    }
+  }
+
   global.SchoolStorage = {
     init,
     syncFromServer,
@@ -597,6 +655,8 @@
     isAuthenticated,
     setAuthenticated,
     getStorageStatus,
-    getPublicTeachers
+    getPublicTeachers,
+    trackAnalytics,
+    ensureAnalytics
   };
 })(window);

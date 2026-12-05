@@ -162,6 +162,116 @@
       });
     },
 
+    getAnalytics(state) {
+      return (Storage.ensureAnalytics ? Storage.ensureAnalytics(state) : (state.analytics || { daily:{},monthly:{},yearly:{},sections:{daily:{},monthly:{},yearly:{}} }));
+    },
+
+    getSectionLabel(id) {
+      const map = {
+        home: 'Bosh sahifa',
+        news: 'Yangiliklar',
+        teachers: "O'qituvchilar",
+        gallery: 'Galereya',
+        contact: 'Aloqa'
+      };
+      return map[id] || id;
+    },
+
+    sortedKeysDesc(obj) {
+      return Object.keys(obj || {}).sort((a, b) => b.localeCompare(a));
+    },
+
+    sumSectionMap(mapObj) {
+      return Object.values(mapObj || {}).reduce((sum, n) => sum + (Number(n) || 0), 0);
+    },
+
+    renderSectionRows(sectionMap) {
+      const entries = Object.entries(sectionMap || {}).sort((a, b) => (Number(b[1]) || 0) - (Number(a[1]) || 0));
+      if (!entries.length) return '<div style="color:var(--slate-500); font-size:0.9rem;">Hozircha ma\'lumot yo\'q.</div>';
+      const max = Math.max(1, ...entries.map(([, v]) => Number(v) || 0));
+      return entries.map(([key, val]) => `
+        <div class="chart-bar-row">
+          <div class="chart-bar-meta">
+            <span>${escapeHtml(this.getSectionLabel(key))}</span>
+            <span>${Number(val) || 0}</span>
+          </div>
+          <div class="chart-bar-track">
+            <div class="chart-bar-fill" style="width:${Math.max(4, ((Number(val) || 0) / max) * 100)}%;"></div>
+          </div>
+        </div>`).join('');
+    },
+
+    renderPeriodTable(title, rows, keyLabel) {
+      const body = rows.length
+        ? rows.map((r) => `
+            <tr>
+              <td>${escapeHtml(r.key)}</td>
+              <td style="font-weight:700;">${r.visits}</td>
+              <td>${r.sectionViews}</td>
+            </tr>`).join('')
+        : '<tr><td colspan="3" style="color:var(--slate-500);">Ma\'lumot yo\'q</td></tr>';
+      return `
+        <div class="admin-card">
+          <div class="admin-card-header">
+            <h3 class="admin-card-title">${escapeHtml(title)}</h3>
+          </div>
+          <div class="table-wrap">
+            <table class="admin-table">
+              <thead><tr><th>${escapeHtml(keyLabel)}</th><th>Tashriflar</th><th>Bo'lim ko'rishlari (jami)</th></tr></thead>
+              <tbody>${body}</tbody>
+            </table>
+          </div>
+        </div>`;
+    },
+
+    downloadAnalyticsExcel() {
+      const state = Storage.getState();
+      const a = this.getAnalytics(state);
+      if (!global.XLSX) { this.toast('Excel kutubxonasi yuklanmadi!', true); return; }
+
+      const dailyKeys = Array.from(new Set([...Object.keys(a.daily || {}), ...Object.keys((a.sections && a.sections.daily) || {})])).sort((x,y)=>x.localeCompare(y));
+      const monthlyKeys = Array.from(new Set([...Object.keys(a.monthly || {}), ...Object.keys((a.sections && a.sections.monthly) || {})])).sort((x,y)=>x.localeCompare(y));
+      const yearlyKeys = Array.from(new Set([...Object.keys(a.yearly || {}), ...Object.keys((a.sections && a.sections.yearly) || {})])).sort((x,y)=>x.localeCompare(y));
+      const sectionIds = ['home','news','teachers','gallery','contact'];
+
+      const dailyRows = [['Sana', 'Tashriflar', ...sectionIds.map(id => this.getSectionLabel(id)), 'Jami bo\'lim ko\'rishlari']];
+      dailyKeys.forEach((k) => {
+        const sec = (a.sections.daily && a.sections.daily[k]) || {};
+        const total = sectionIds.reduce((s,id)=>s + (Number(sec[id])||0), 0);
+        dailyRows.push([k, Number(a.daily[k]) || 0, ...sectionIds.map(id => Number(sec[id]) || 0), total]);
+      });
+
+      const monthlyRows = [['Oy', 'Tashriflar', ...sectionIds.map(id => this.getSectionLabel(id)), 'Jami bo\'lim ko\'rishlari']];
+      monthlyKeys.forEach((k) => {
+        const sec = (a.sections.monthly && a.sections.monthly[k]) || {};
+        const total = sectionIds.reduce((s,id)=>s + (Number(sec[id])||0), 0);
+        monthlyRows.push([k, Number(a.monthly[k]) || 0, ...sectionIds.map(id => Number(sec[id]) || 0), total]);
+      });
+
+      const yearlyRows = [['Yil', 'Tashriflar', ...sectionIds.map(id => this.getSectionLabel(id)), 'Jami bo\'lim ko\'rishlari']];
+      yearlyKeys.forEach((k) => {
+        const sec = (a.sections.yearly && a.sections.yearly[k]) || {};
+        const total = sectionIds.reduce((s,id)=>s + (Number(sec[id])||0), 0);
+        yearlyRows.push([k, Number(a.yearly[k]) || 0, ...sectionIds.map(id => Number(sec[id]) || 0), total]);
+      });
+
+      const summaryRows = [
+        ['Ko\'rsatkich', 'Qiymat'],
+        ['Jami kunlik yozuvlar', dailyKeys.length],
+        ['Jami oylik yozuvlar', monthlyKeys.length],
+        ['Jami yillik yozuvlar', yearlyKeys.length],
+        ['Bugungi tashriflar', Number((a.daily || {})[new Date().toISOString().slice(0,10)]) || 0]
+      ];
+
+      const wb = global.XLSX.utils.book_new();
+      global.XLSX.utils.book_append_sheet(wb, global.XLSX.utils.aoa_to_sheet(summaryRows), 'Umumiy');
+      global.XLSX.utils.book_append_sheet(wb, global.XLSX.utils.aoa_to_sheet(dailyRows), 'Kunlik');
+      global.XLSX.utils.book_append_sheet(wb, global.XLSX.utils.aoa_to_sheet(monthlyRows), 'Oylik');
+      global.XLSX.utils.book_append_sheet(wb, global.XLSX.utils.aoa_to_sheet(yearlyRows), 'Yillik');
+      global.XLSX.writeFile(wb, 'sayt-statistika.xlsx');
+      this.toast('Statistika Excel fayl yuklandi');
+    },
+
     renderStatTab(state) {
       const news = state.news || [];
       const teachers = state.teachers || [];
@@ -169,19 +279,48 @@
       const visibleTeachers = teachers.filter((t) => t.visible !== false).length;
       const kelajakCount = news.filter((n) => n.category === 'Kelajak soati').length;
 
+      const analytics = this.getAnalytics(state);
+      const now = new Date();
+      const dayKey = now.toISOString().slice(0, 10);
+      const monthKey = dayKey.slice(0, 7);
+      const yearKey = String(now.getFullYear());
+
+      const dailyVisits = Number(analytics.daily[dayKey]) || 0;
+      const monthlyVisits = Number(analytics.monthly[monthKey]) || 0;
+      const yearlyVisits = Number(analytics.yearly[yearKey]) || 0;
+      const todaySections = (analytics.sections.daily && analytics.sections.daily[dayKey]) || {};
+      const monthSections = (analytics.sections.monthly && analytics.sections.monthly[monthKey]) || {};
+      const yearSections = (analytics.sections.yearly && analytics.sections.yearly[yearKey]) || {};
+
+      const dailyRows = this.sortedKeysDesc({ ...(analytics.daily || {}), ...((analytics.sections.daily) || {}) }).slice(0, 14).map((k) => ({
+        key: k,
+        visits: Number((analytics.daily || {})[k]) || 0,
+        sectionViews: this.sumSectionMap((analytics.sections.daily || {})[k])
+      }));
+      const monthlyRows = this.sortedKeysDesc({ ...(analytics.monthly || {}), ...((analytics.sections.monthly) || {}) }).slice(0, 12).map((k) => ({
+        key: k,
+        visits: Number((analytics.monthly || {})[k]) || 0,
+        sectionViews: this.sumSectionMap((analytics.sections.monthly || {})[k])
+      }));
+      const yearlyRows = this.sortedKeysDesc({ ...(analytics.yearly || {}), ...((analytics.sections.yearly) || {}) }).slice(0, 8).map((k) => ({
+        key: k,
+        visits: Number((analytics.yearly || {})[k]) || 0,
+        sectionViews: this.sumSectionMap((analytics.sections.yearly || {})[k])
+      }));
+
       const catSet = new Set(PRESET_CATEGORIES);
       news.forEach((n) => {
         if (n.category && n.category !== "E'lon") catSet.add(n.category);
       });
       const catCounts = Array.from(catSet).map((c) => ({
         name: c,
-        count: news.filter((n) => n.category === c || (c === 'E’lon' && n.category === "E'lon")).length
+        count: news.filter((n) => n.category === c || (c === 'E?lon' && n.category === "E'lon")).length
       }));
       const maxCat = Math.max(1, ...catCounts.map((c) => c.count));
 
       const subjMap = {};
       teachers.forEach((t) => {
-        const s = (t.subject || 'Boşqa').trim();
+        const s = (t.subject || 'Boshqa').trim();
         subjMap[s] = (subjMap[s] || 0) + 1;
       });
       const topSubjects = Object.entries(subjMap)
@@ -192,48 +331,85 @@
       const recentNews = [...news].sort((a, b) => (b.date || '').localeCompare(a.date || '')).slice(0, 5);
 
       return `
+        <div class="admin-card" style="margin-bottom:18px;">
+          <div class="admin-card-header">
+            <div>
+              <h3 class="admin-card-title">Sayt tashriflari statistikasi</h3>
+              <div style="font-size:0.84rem; color:var(--slate-500); margin-top:4px;">Kunlik, oylik va yillik tashriflar hamda bo'limlar bo'yicha ko'rishlar</div>
+            </div>
+            <button type="button" class="btn btn-primary btn-sm" id="btnDownloadAnalyticsExcel">${icon('download')} Excel yuklab olish</button>
+          </div>
+        </div>
+
         <div class="kpi-grid">
           <div class="kpi-card">
             <div>
-              <div class="kpi-label">Yangiliklar va Tadbirlar</div>
+              <div class="kpi-label">Bugungi tashriflar</div>
+              <div class="kpi-num">${dailyVisits}</div>
+              <div class="kpi-sub">Sana: ${escapeHtml(dayKey)}</div>
+            </div>
+            <div class="kpi-icon">${icon('chart')}</div>
+          </div>
+
+          <div class="kpi-card">
+            <div>
+              <div class="kpi-label">Oylik tashriflar</div>
+              <div class="kpi-num">${monthlyVisits}</div>
+              <div class="kpi-sub">Oy: ${escapeHtml(monthKey)}</div>
+            </div>
+            <div class="kpi-icon green">${icon('users')}</div>
+          </div>
+
+          <div class="kpi-card">
+            <div>
+              <div class="kpi-label">Yillik tashriflar</div>
+              <div class="kpi-num">${yearlyVisits}</div>
+              <div class="kpi-sub">Yil: ${escapeHtml(yearKey)}</div>
+            </div>
+            <div class="kpi-icon amber">${icon('globe')}</div>
+          </div>
+
+          <div class="kpi-card">
+            <div>
+              <div class="kpi-label">Kontent (jami)</div>
               <div class="kpi-num">${news.length}</div>
-              <div class="kpi-sub">4 tilda (UZ / RU / EN / DE)</div>
+              <div class="kpi-sub">Yangiliklar: ${news.length} | O'qituvchilar: ${teachers.length}</div>
             </div>
-            <div class="kpi-icon">${icon('newspaper')}</div>
-          </div>
-
-          <div class="kpi-card">
-            <div>
-              <div class="kpi-label">“Kelajak soati” darslari</div>
-              <div class="kpi-num">${kelajakCount}</div>
-              <div class="kpi-sub">Ma’naviy-ma’rifiy rukn</div>
-            </div>
-            <div class="kpi-icon green">${icon('graduation')}</div>
-          </div>
-
-          <div class="kpi-card">
-            <div>
-              <div class="kpi-label">Öqituvçilar bazasi</div>
-              <div class="kpi-num">${teachers.length}</div>
-              <div class="kpi-sub">Sahifada körinadi: ${visibleTeachers} ta</div>
-            </div>
-            <div class="kpi-icon amber">${icon('users')}</div>
-          </div>
-
-          <div class="kpi-card">
-            <div>
-              <div class="kpi-label">Fotogalereya rasmlari</div>
-              <div class="kpi-num">${gallery.length}</div>
-              <div class="kpi-sub">Rasmiy ijtimoiy tarmoq: ${(state.socials || []).filter((s) => s.enabled !== false).length} ta</div>
-            </div>
-            <div class="kpi-icon dark">${icon('image')}</div>
+            <div class="kpi-icon dark">${icon('newspaper')}</div>
           </div>
         </div>
 
         <div class="panel-grid-2">
           <div class="admin-card" style="margin-bottom:0;">
             <div class="admin-card-header">
-              <h3 class="admin-card-title">Ruknlar böyiça naşrlar</h3>
+              <h3 class="admin-card-title">Bo'limlar bo'yicha ko'rishlar (bugun)</h3>
+            </div>
+            ${this.renderSectionRows(todaySections)}
+          </div>
+
+          <div class="admin-card" style="margin-bottom:0;">
+            <div class="admin-card-header">
+              <h3 class="admin-card-title">Bo'limlar bo'yicha ko'rishlar (shu oy)</h3>
+            </div>
+            ${this.renderSectionRows(monthSections)}
+          </div>
+        </div>
+
+        <div class="admin-card" style="margin-top:22px;">
+          <div class="admin-card-header">
+            <h3 class="admin-card-title">Bo'limlar bo'yicha ko'rishlar (shu yil)</h3>
+          </div>
+          ${this.renderSectionRows(yearSections)}
+        </div>
+
+        ${this.renderPeriodTable('Kunlik tashriflar (oxirgi yozuvlar)', dailyRows, 'Sana')}
+        ${this.renderPeriodTable('Oylik tashriflar', monthlyRows, 'Oy')}
+        ${this.renderPeriodTable('Yillik tashriflar', yearlyRows, 'Yil')}
+
+        <div class="panel-grid-2">
+          <div class="admin-card" style="margin-bottom:0;">
+            <div class="admin-card-header">
+              <h3 class="admin-card-title">Ruknlar bo'yicha nashrlar</h3>
             </div>
             ${catCounts
               .map(
@@ -241,10 +417,10 @@
               <div class="chart-bar-row">
                 <div class="chart-bar-meta">
                   <span>${escapeHtml(c.name)}</span>
-                  <span>${c.count} ta</span>
+                  <span>${c.count}</span>
                 </div>
                 <div class="chart-bar-track">
-                  <div class="chart-bar-fill" style="width:${Math.round((c.count / maxCat) * 100)}%;"></div>
+                  <div class="chart-bar-fill" style="width:${Math.max(4, (c.count / maxCat) * 100)}%;"></div>
                 </div>
               </div>`
               )
@@ -253,33 +429,33 @@
 
           <div class="admin-card" style="margin-bottom:0;">
             <div class="admin-card-header">
-              <h3 class="admin-card-title">Ustozlar fanlar kesimida</h3>
+              <h3 class="admin-card-title">Fanlar bo'yicha o'qituvchilar (Top 6)</h3>
             </div>
             ${
               topSubjects.length
                 ? topSubjects
                     .map(
-                      ([subj, cnt]) => `
-                  <div class="chart-bar-row">
-                    <div class="chart-bar-meta">
-                      <span>${escapeHtml(subj)}</span>
-                      <span>${cnt} ta</span>
-                    </div>
-                    <div class="chart-bar-track">
-                      <div class="chart-bar-fill" style="width:${Math.round((cnt / maxSubj) * 100)}%; background: linear-gradient(90deg, #059669, #34d399);"></div>
-                    </div>
-                  </div>`
+                      ([name, count]) => `
+                <div class="chart-bar-row">
+                  <div class="chart-bar-meta">
+                    <span>${escapeHtml(name)}</span>
+                    <span>${count}</span>
+                  </div>
+                  <div class="chart-bar-track">
+                    <div class="chart-bar-fill" style="width:${Math.max(8, (count / maxSubj) * 100)}%; background: linear-gradient(90deg,#059669,#10b981);"></div>
+                  </div>
+                </div>`
                     )
                     .join('')
-                : '<p style="color:var(--slate-500);">Ustozlar röyxati böş.</p>'
+                : '<div style="color:var(--slate-500); font-size:0.9rem;">Hozircha o\'qituvchilar ma\'lumoti yo\'q.</div>'
             }
           </div>
         </div>
 
-        <div class="admin-card">
+        <div class="admin-card" style="margin-top: 22px;">
           <div class="admin-card-header">
-            <h3 class="admin-card-title">Sönggi joylangan yangiliklar</h3>
-            <button type="button" class="btn btn-primary btn-sm" data-goto-tab="news">${icon('plus')} Yangi post qöşiş</button>
+            <h3 class="admin-card-title">S?nggi qo'shilgan yangiliklar</h3>
+            <button type="button" class="btn btn-outline btn-sm" data-goto-tab="news">Barchasini ko'rish</button>
           </div>
           <div class="table-wrap">
             <table class="admin-table">
@@ -287,53 +463,31 @@
                 <tr>
                   <th>Sana</th>
                   <th>Rukn</th>
-                  <th>Sarlavha (Özbekça)</th>
+                  <th>Sarlavha (UZ)</th>
                   <th>Media</th>
                 </tr>
               </thead>
               <tbody>
-                ${recentNews
-                  .map(
-                    (n) => `
-                  <tr>
-                    <td style="white-space:nowrap;">${escapeHtml(formatDate(n.date, 'uz'))}</td>
-                    <td><span class="cat-badge">${escapeHtml(n.category)}</span></td>
-                    <td style="font-weight:600;">${escapeHtml((n.title && n.title.uz) || '')}</td>
-                    <td>${(n.images || []).length} rasm ${(n.videoUrl || n.videoData) ? '+ video' : ''}</td>
-                  </tr>`
-                  )
-                  .join('')}
+                ${
+                  recentNews.length
+                    ? recentNews
+                        .map(
+                          (n) => `
+                    <tr>
+                      <td style="white-space:nowrap;">${escapeHtml(formatDate(n.date, 'uz'))}</td>
+                      <td><span class="pill-badge">${escapeHtml(n.category || '')}</span></td>
+                      <td style="font-weight:600; color:var(--anthracite-900);">${escapeHtml((n.title && n.title.uz) || '(Sarlavhasiz)')}</td>
+                      <td style="color:var(--slate-500);">${(n.images || []).length} ta rasm${n.videoUrl || n.videoData ? ', video bor' : ''}</td>
+                    </tr>`
+                        )
+                        .join('')
+                    : '<tr><td colspan="4" style="color:var(--slate-500);">Hozircha yangiliklar yo\'q.</td></tr>'
+                }
               </tbody>
             </table>
           </div>
         </div>
       `;
-    },
-
-    initNewsDraft(post = null) {
-      if (post) {
-        this.editingNewsId = post.id;
-        this.newsDraft = JSON.parse(JSON.stringify(post));
-        const normalizedCat = post.category === "E'lon" ? 'E’lon' : post.category;
-        this.isCustomCategory = !PRESET_CATEGORIES.includes(normalizedCat);
-        this.customCategoryText = this.isCustomCategory ? normalizedCat : '';
-      } else {
-        this.editingNewsId = 'new';
-        this.newsDraft = {
-          id: uid('news'),
-          category: 'Kelajak soati',
-          date: new Date().toISOString().slice(0, 10),
-          createdAt: new Date().toISOString(),
-          images: [],
-          videoUrl: '',
-          videoData: '',
-          title: { uz: '', ru: '', en: '', de: '' },
-          content: { uz: '', ru: '', en: '', de: '' }
-        };
-        this.isCustomCategory = false;
-        this.customCategoryText = '';
-      }
-      this.newsFormLang = 'uz';
     },
 
     renderNewsTab(state) {
@@ -1263,6 +1417,9 @@
       if (sbBack) sbBack.addEventListener('click', () => { this.sidebarOpen = false; this.render(); });
       const logoutBtn = this.root.querySelector('#btnLogout');
       if (logoutBtn) logoutBtn.addEventListener('click', () => { Storage.setAuthenticated(false); this.render(); });
+
+      const analyticsDl = this.root.querySelector('#btnDownloadAnalyticsExcel');
+      if (analyticsDl) analyticsDl.addEventListener('click', () => this.downloadAnalyticsExcel());
 
       // News Tab Events
       const addNewsBtn = this.root.querySelector('#btnAddNews');

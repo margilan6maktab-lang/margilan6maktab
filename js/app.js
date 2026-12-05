@@ -24,12 +24,41 @@
       this.lang = Storage.getLang();
       await Storage.init();
       this.syncRouteFromHash();
+      this.applyPostDeepLinkRoute();
+      this.trackCurrentRoute(true);
       global.addEventListener('hashchange', () => {
         this.syncRouteFromHash();
+        this.trackCurrentRoute(false);
         this.render();
       });
       Storage.subscribe(() => this.render());
       this.render();
+    },
+
+    applyPostDeepLinkRoute() {
+      try {
+        const params = new URLSearchParams(global.location.search || '');
+        const postId = params.get('post');
+        if (postId) this.route = 'news';
+      } catch (_) {}
+    },
+
+    async trackCurrentRoute(isInitial) {
+      try {
+        const now = new Date();
+        const dayKey = now.toISOString().slice(0, 10);
+        let isNewVisit = false;
+        if (isInitial) {
+          const prev = global.localStorage.getItem('rentgen6_visit_day');
+          isNewVisit = prev !== dayKey;
+          try { global.localStorage.setItem('rentgen6_visit_day', dayKey); } catch (_) {}
+        }
+        if (Storage.trackAnalytics) {
+          await Storage.trackAnalytics(this.route || 'home', isNewVisit);
+        }
+      } catch (_) {
+        // analytics must not break public site
+      }
     },
 
     syncRouteFromHash() {
@@ -629,13 +658,67 @@
 
             <div class="footer-bottom">
               <span>${escapeHtml(this.txt('footerCopyright'))}</span>
-              <a href="admin.html" class="admin-entry-link">
-                ${icon('lock')} <span>${escapeHtml(this.t('adminLink'))}</span>
-              </a>
             </div>
           </div>
         </footer>
       `;
+    },
+
+    getPostShareUrl(postId) {
+      const url = new URL(global.location.href);
+      url.hash = '#news';
+      url.searchParams.set('post', postId);
+      return url.toString();
+    },
+
+    async copyPostLink(postId) {
+      const url = this.getPostShareUrl(postId);
+      try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          await navigator.clipboard.writeText(url);
+        } else {
+          const ta = document.createElement('textarea');
+          ta.value = url;
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand('copy');
+          ta.remove();
+        }
+        this.toast(this.t('linkCopied') || 'Havola nusxalandi');
+      } catch (_) {
+        this.toast(this.t('linkCopyFailed') || 'Nusxalab bo\'lmadi', true);
+      }
+    },
+
+    async sharePost(postId) {
+      const state = Storage.getState();
+      const post = (state.news || []).find((p) => p.id === postId);
+      if (!post) return;
+      const url = this.getPostShareUrl(postId);
+      const title = this.localized(post.title) || this.txt('schoolShortName');
+      const text = (this.localized(post.content) || '').slice(0, 140);
+      if (navigator.share) {
+        try {
+          await navigator.share({ title, text, url });
+          return;
+        } catch (_) {
+          // fall through to copy
+        }
+      }
+      await this.copyPostLink(postId);
+    },
+
+    toast(message, isError = false) {
+      const existing = document.querySelector('.public-toast');
+      if (existing) existing.remove();
+      const el = document.createElement('div');
+      el.className = 'public-toast';
+      if (isError) el.style.background = '#be123c';
+      el.innerHTML = `${icon(isError ? 'close' : 'check')} <span>${escapeHtml(message)}</span>`;
+      document.body.appendChild(el);
+      setTimeout(() => el.remove(), 2600);
     },
 
     openNewsModal(postId) {
@@ -660,6 +743,12 @@
             </div>`
           : '';
 
+      const shareUrl = this.getPostShareUrl(post.id);
+      const shareText = encodeURIComponent(this.localized(post.title) || this.txt('schoolShortName'));
+      const shareFull = encodeURIComponent(shareUrl);
+      const tgShare = `https://t.me/share/url?url=${shareFull}&text=${shareText}`;
+      const fbShare = `https://www.facebook.com/sharer/sharer.php?u=${shareFull}`;
+
       const modal = document.createElement('div');
       modal.className = 'modal-backdrop';
       modal.innerHTML = `
@@ -676,6 +765,18 @@
             ${imagesHtml}
             ${videoHtml}
             <div style="white-space:pre-line; color:var(--anthracite-800); font-size:1.02rem; line-height:1.75;">${escapeHtml(this.localized(post.content))}</div>
+            <div class="share-box">
+              <div class="share-box-title">${icon('share')} <span>${escapeHtml(this.t('sharePost') || 'Ulashish')}</span></div>
+              <div class="share-actions">
+                <button type="button" class="btn btn-outline share-btn" data-copy-post="${escapeHtml(post.id)}">${icon('copy')} ${escapeHtml(this.t('copyLink') || 'Havolani nusxalash')}</button>
+                <button type="button" class="btn btn-outline share-btn" data-share-post="${escapeHtml(post.id)}">${icon('share')} ${escapeHtml(this.t('shareBtn') || 'Ulashish')}</button>
+                <a class="btn btn-outline share-btn" href="${escapeHtml(tgShare)}" target="_blank" rel="noopener noreferrer">${icon('telegram')} Telegram</a>
+                <a class="btn btn-outline share-btn" href="${escapeHtml(fbShare)}" target="_blank" rel="noopener noreferrer">${icon('facebook')} Facebook</a>
+              </div>
+              <div class="share-url-row">
+                <input type="text" class="input-control share-url-input" readonly value="${escapeHtml(shareUrl)}" />
+              </div>
+            </div>
           </div>
         </div>
       `;
@@ -691,6 +792,10 @@
             idx
           );
         }
+        const copyBtn = e.target.closest('[data-copy-post]');
+        if (copyBtn) this.copyPostLink(copyBtn.getAttribute('data-copy-post'));
+        const shareBtn = e.target.closest('[data-share-post]');
+        if (shareBtn) this.sharePost(shareBtn.getAttribute('data-share-post'));
       });
       document.body.appendChild(modal);
     },
@@ -731,6 +836,23 @@
         }
       });
       document.body.appendChild(backdrop);
+    },
+
+    applyPendingNewsDeepLink() {
+      try {
+        const params = new URLSearchParams(global.location.search || '');
+        const postId = params.get('post');
+        if (!postId) return;
+        // open once after render
+        this.route = 'news';
+        const state = Storage.getState();
+        const post = (state.news || []).find((p) => p.id === postId);
+        if (!post) return;
+        params.delete('post');
+        const next = global.location.pathname + (params.toString() ? '?' + params.toString() : '') + '#news';
+        global.history.replaceState({}, '', next);
+        this.openNewsModal(postId);
+      } catch (_) {}
     },
 
     render() {
@@ -808,6 +930,8 @@
           this.openNewsModal(card.getAttribute('data-open-news'));
         });
       });
+
+      this.applyPendingNewsDeepLink();
 
       this.root.querySelectorAll('[data-gallery-album]').forEach((btn) => {
         btn.addEventListener('click', () => {

@@ -51,6 +51,11 @@
       openMapBtn: "Xaritada oçiş",
       mapCardTitle: "Marğilon şahar, 6-maktab joylaşuvi",
       closeModal: "Yopiş",
+      sharePost: "Ushbu postni ulashish",
+      copyLink: "Havolani nusxalash",
+      shareBtn: "Ulashish",
+      linkCopied: "Havola nusxalandi",
+      linkCopyFailed: "Nusxalab bo'lmadi",
       videoLabel: "Video lavha",
       adminLink: "Admin panel",
       aboutHighlightsTitle: "Nima uçun 6-maktab?"
@@ -98,6 +103,11 @@
       openMapBtn: "Открыть на карте",
       mapCardTitle: "Расположение школы № 6, г. Маргилан",
       closeModal: "Закрыть",
+      sharePost: "?????????? ???? ???????????",
+      copyLink: "??????????? ??????",
+      shareBtn: "??????????",
+      linkCopied: "?????? ???????????",
+      linkCopyFailed: "?? ??????? ???????????",
       videoLabel: "Видеоматериал",
       adminLink: "Админ-панель",
       aboutHighlightsTitle: "Почему школа № 6?"
@@ -145,6 +155,11 @@
       openMapBtn: "Open in Maps",
       mapCardTitle: "Location of School No. 6, Margilan",
       closeModal: "Close",
+      sharePost: "Share this post",
+      copyLink: "Copy link",
+      shareBtn: "Share",
+      linkCopied: "Link copied",
+      linkCopyFailed: "Could not copy link",
       videoLabel: "Video Clip",
       adminLink: "Admin Panel",
       aboutHighlightsTitle: "Why School No. 6?"
@@ -192,6 +207,11 @@
       openMapBtn: "In Karten öffnen",
       mapCardTitle: "Lage der Schule Nr. 6, Margilan",
       closeModal: "Schließen",
+      sharePost: "Diesen Beitrag teilen",
+      copyLink: "Link kopieren",
+      shareBtn: "Teilen",
+      linkCopied: "Link kopiert",
+      linkCopyFailed: "Link konnte nicht kopiert werden",
       videoLabel: "Videoclip",
       adminLink: "Administrationsbereich",
       aboutHighlightsTitle: "Warum Schule Nr. 6?"
@@ -520,6 +540,19 @@
     ];
   }
 
+  function createDefaultAnalytics() {
+    return {
+      daily: {},
+      monthly: {},
+      yearly: {},
+      sections: {
+        daily: {},
+        monthly: {},
+        yearly: {}
+      }
+    };
+  }
+
   function createDefaultState() {
     return {
       version: 2,
@@ -534,7 +567,8 @@
       socials: createDefaultSocials(),
       news: createDefaultNews(),
       teachers: createDefaultTeachers(),
-      gallery: createDefaultGallery()
+      gallery: createDefaultGallery(),
+      analytics: createDefaultAnalytics()
     };
   }
 
@@ -547,6 +581,7 @@
     createDefaultNews,
     createDefaultTeachers,
     createDefaultGallery,
+    createDefaultAnalytics,
     createDefaultState
   };
 })(window);
