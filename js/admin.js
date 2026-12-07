@@ -490,6 +490,60 @@
       `;
     },
 
+    initNewsDraft(post = null) {
+      const today = new Date().toISOString().slice(0, 10);
+      this.newsFormLang = 'uz';
+      if (post) {
+        const category = post.category || 'Kunlik tadbir';
+        const isCustom = Boolean(post.category && !PRESET_CATEGORIES.includes(post.category));
+        this.editingNewsId = post.id;
+        this.isCustomCategory = isCustom;
+        this.customCategoryText = isCustom ? category : '';
+        this.newsDraft = {
+          ...post,
+          id: post.id || uid('news'),
+          category,
+          date: post.date || today,
+          createdAt: post.createdAt || new Date().toISOString(),
+          images: Array.isArray(post.images) ? [...post.images] : [],
+          videoUrl: post.videoUrl || '',
+          videoData: post.videoData || '',
+          title: {
+            uz: (post.title && post.title.uz) || '',
+            ru: (post.title && post.title.ru) || '',
+            en: (post.title && post.title.en) || '',
+            de: (post.title && post.title.de) || ''
+          },
+          content: {
+            uz: (post.content && post.content.uz) || '',
+            ru: (post.content && post.content.ru) || '',
+            en: (post.content && post.content.en) || '',
+            de: (post.content && post.content.de) || ''
+          }
+        };
+        if (isCustom && post.categoryLabels) {
+          this.newsDraft.categoryLabels = { ...post.categoryLabels };
+        } else {
+          delete this.newsDraft.categoryLabels;
+        }
+      } else {
+        this.editingNewsId = 'new';
+        this.isCustomCategory = false;
+        this.customCategoryText = '';
+        this.newsDraft = {
+          id: uid('news'),
+          category: 'Kunlik tadbir',
+          date: today,
+          createdAt: new Date().toISOString(),
+          images: [],
+          videoUrl: '',
+          videoData: '',
+          title: { uz: '', ru: '', en: '', de: '' },
+          content: { uz: '', ru: '', en: '', de: '' }
+        };
+      }
+    },
+
     renderNewsTab(state) {
       if (this.newsDraft) {
         const d = this.newsDraft;
