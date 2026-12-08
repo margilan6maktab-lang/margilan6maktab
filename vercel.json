@@ -5,9 +5,34 @@
     { "source": "/admin/", "destination": "/admin/index.html" },
     { "source": "/admin/(.*)", "destination": "/admin/index.html" }
   ],
+  "headers": [
+    {
+      "source": "/api/(.*)",
+      "headers": [
+        { "key": "Cache-Control", "value": "no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0" },
+        { "key": "Pragma", "value": "no-cache" },
+        { "key": "Expires", "value": "0" }
+      ]
+    },
+    {
+      "source": "/js/(.*)",
+      "headers": [
+        { "key": "Cache-Control", "value": "public, max-age=0, must-revalidate" }
+      ]
+    }
+  ],
   "functions": {
     "api/state.js": {
       "includeFiles": "data/db.json",
+      "maxDuration": 30
+    },
+    "api/analytics.js": {
+      "maxDuration": 15
+    },
+    "api/upload-url.js": {
+      "maxDuration": 15
+    },
+    "api/upload.js": {
       "maxDuration": 30
     }
   }

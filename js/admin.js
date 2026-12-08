@@ -74,6 +74,11 @@
       this.aboutBgDraft = null;
       global.location.hash = '#' + tab;
       this.render();
+      if (tab === 'stat' && Storage.syncFromServer) {
+        Storage.syncFromServer().then(() => {
+          if (this.tab === 'stat') this.render();
+        }).catch(() => {});
+      }
     },
 
     async safeUpdateState(updater, successMsg) {
@@ -255,12 +260,13 @@
         yearlyRows.push([k, Number(a.yearly[k]) || 0, ...sectionIds.map(id => Number(sec[id]) || 0), total]);
       });
 
+      const todayKey = Storage.getLocalDateKeys ? Storage.getLocalDateKeys().dayKey : new Date().toISOString().slice(0, 10);
       const summaryRows = [
         ['Ko\'rsatkich', 'Qiymat'],
         ['Jami kunlik yozuvlar', dailyKeys.length],
         ['Jami oylik yozuvlar', monthlyKeys.length],
         ['Jami yillik yozuvlar', yearlyKeys.length],
-        ['Bugungi tashriflar', Number((a.daily || {})[new Date().toISOString().slice(0,10)]) || 0]
+        ['Bugungi tashriflar', Number((a.daily || {})[todayKey]) || 0]
       ];
 
       const wb = global.XLSX.utils.book_new();
@@ -280,10 +286,14 @@
       const kelajakCount = news.filter((n) => n.category === 'Kelajak soati').length;
 
       const analytics = this.getAnalytics(state);
-      const now = new Date();
-      const dayKey = now.toISOString().slice(0, 10);
-      const monthKey = dayKey.slice(0, 7);
-      const yearKey = String(now.getFullYear());
+      const dateKeys = Storage.getLocalDateKeys
+        ? Storage.getLocalDateKeys()
+        : {
+            dayKey: new Date().toISOString().slice(0, 10),
+            monthKey: new Date().toISOString().slice(0, 7),
+            yearKey: String(new Date().getFullYear())
+          };
+      const { dayKey, monthKey, yearKey } = dateKeys;
 
       const dailyVisits = Number(analytics.daily[dayKey]) || 0;
       const monthlyVisits = Number(analytics.monthly[monthKey]) || 0;
@@ -1159,8 +1169,18 @@
       let uploadedPhoto = t.photo || '';
       modal.querySelector('#tPhotoFile').addEventListener('change', async (e) => {
         const file = e.target.files[0];
-        if (file) {
-          uploadedPhoto = await compressImageFile(file, 500, 0.85);
+        if (!file) return;
+        try {
+          const compressed = await compressImageFile(file, 500, 0.85);
+          if (Storage.uploadMedia) {
+            const res = await Storage.uploadMedia(compressed, 'teachers', file.name || 'teacher.jpg');
+            uploadedPhoto = res && res.url ? res.url : compressed;
+          } else {
+            uploadedPhoto = compressed;
+          }
+          this.toast('Öqituvçi surati tayyor');
+        } catch (err) {
+          this.toast((err && err.message) || 'Surat yuklaşda xatolik', true);
         }
       });
 
@@ -1396,11 +1416,18 @@
         let warnText = 'Diqqat: Markaziy server (/api/state) topilmadi. Özgarışlar faqat uşbu brauzer xotirasida saqlanmoqda.';
         if (stStatus.mode === 'file-protocol') {
           warnText = 'Diqqat: Sayt mahalliy fayl (file://) sifatida oçilgan. Umumiy saqlaş uçun serverni (start-server.bat / server.ps1) işga tuşiring.';
+        } else if (stStatus.mode === 'supabase-readonly') {
+          warnText = 'Diqqat: Supabase bazasi faqat öqiş rejimida! Özgarişlarni saqlaş uçun Vercel Environment Variables ga SUPABASE_SERVICE_ROLE_KEY ni kiriting.';
+        } else if (stStatus.mode === 'supabase-error') {
+          warnText = 'Diqqat: Supabase bazasiga ulanişda xatolik: ' + (stStatus.error || 'jadvallar yaratilmagan bölişi mumkin (supabase/schema.sql ni işga tuşiring).');
         } else if (stStatus.mode === 'tmp') {
-          warnText = 'Diqqat: Vercel bulutli saqlaş (BLOB_READ_WRITE_TOKEN yoki KV_REST_API_URL) ulanmagan. Özgarışlar doimiy saqlanişi uçun Vercel Blob yoki KV ulang.';
+          warnText = 'Diqqat: Markaziy baza (Supabase) ulanmagan! Özgarişlar doimiy saqlanişi uçun Vercel Environment Variables ga SUPABASE_URL va SUPABASE_SERVICE_ROLE_KEY ni kiriting.';
         }
         storageWarningHtml = `<div class="alert-error" style="margin-bottom:18px;">${escapeHtml(warnText)}</div>`;
       }
+      const storageBadgeHtml = stStatus.checked && stStatus.persistent
+        ? `<span class="pill-badge" style="background:#dcfce7; color:#166534; font-weight:700;">${stStatus.mode === 'supabase' ? 'Supabase ulangan' : 'Markaziy baza ulangan'}</span>`
+        : '';
 
       this.root.innerHTML = `
         <div class="admin-layout">
@@ -1443,6 +1470,7 @@
                 <h1 class="admin-page-title">${escapeHtml(currentTitle)}</h1>
               </div>
               <div class="admin-topbar-actions">
+                ${storageBadgeHtml}
                 <a href="index.html" target="_blank" class="btn btn-outline btn-sm">${icon('external')} Sahifaga ötiş</a>
               </div>
             </header>
@@ -1595,9 +1623,21 @@
           imgInput.addEventListener('change', async (e) => {
             syncCurrentNewsInputs();
             const files = Array.from(e.target.files || []);
-            for (const f of files) {
-              const dataUrl = await compressImageFile(f, 1400, 0.82);
-              this.newsDraft.images.push(dataUrl);
+            if (!files.length) return;
+            this.toast('Rasmlar yuklanmoqda...');
+            try {
+              for (const f of files) {
+                const dataUrl = await compressImageFile(f, 1400, 0.82);
+                let finalSrc = dataUrl;
+                if (Storage.uploadMedia) {
+                  const res = await Storage.uploadMedia(dataUrl, 'news', f.name || 'news.jpg');
+                  if (res && res.url) finalSrc = res.url;
+                }
+                this.newsDraft.images.push(finalSrc);
+              }
+              this.toast('Rasmlar yuklandi');
+            } catch (err) {
+              this.toast((err && err.message) || 'Rasm yuklaşda xatolik', true);
             }
             this.render();
           });
@@ -1618,8 +1658,22 @@
             const file = e.target.files[0];
             if (!file) return;
             syncCurrentNewsInputs();
-            this.newsDraft.videoData = await readFileAsDataUrl(file);
-            this.toast('Video fayl yuklandi');
+            this.toast('Video fayl yuklanmoqda...');
+            try {
+              if (Storage.uploadMedia) {
+                const res = await Storage.uploadMedia(file, 'videos', file.name || 'video.mp4');
+                if (!res.uploaded && file.size > 3 * 1024 * 1024) {
+                  this.toast('Katta video faylni saqlaş uçun Supabase ulanişi zarur!', true);
+                  return;
+                }
+                this.newsDraft.videoData = res.url;
+              } else {
+                this.newsDraft.videoData = await readFileAsDataUrl(file);
+              }
+              this.toast('Video fayl yuklandi');
+            } catch (err) {
+              this.toast((err && err.message) || 'Video yuklaşda xatolik', true);
+            }
             this.render();
           });
         }
@@ -1787,22 +1841,32 @@
           if (!files.length) return;
           const album = this.root.querySelector('#galAlbum').value.trim() || 'Maktab hayoti';
           const titleUz = this.root.querySelector('#galTitleUz').value.trim() || album;
-          const trTitle = await translateAll(titleUz);
+          this.toast('Rasmlar yuklanmoqda...');
+          try {
+            const trTitle = await translateAll(titleUz);
 
-          const newItems = [];
-          for (const f of files) {
-            const src = await compressImageFile(f, 1400, 0.84);
-            newItems.push({
-              id: uid('gal'),
-              album,
-              src,
-              date: new Date().toISOString().slice(0, 10),
-              title: trTitle
-            });
+            const newItems = [];
+            for (const f of files) {
+              const compressed = await compressImageFile(f, 1400, 0.84);
+              let src = compressed;
+              if (Storage.uploadMedia) {
+                const res = await Storage.uploadMedia(compressed, 'gallery', f.name || 'gallery.jpg');
+                if (res && res.url) src = res.url;
+              }
+              newItems.push({
+                id: uid('gal'),
+                album,
+                src,
+                date: new Date().toISOString().slice(0, 10),
+                title: trTitle
+              });
+            }
+
+            const ok = await this.safeUpdateState((st) => { st.gallery = [...newItems, ...(st.gallery || [])]; }, `${newItems.length} ta rasm galereyaga qöşildi!`);
+            if (ok) this.render();
+          } catch (err) {
+            this.toast((err && err.message) || 'Galereyaga yuklaşda xatolik', true);
           }
-
-          const ok = await this.safeUpdateState((st) => { st.gallery = [...newItems, ...(st.gallery || [])]; }, `${newItems.length} ta rasm galereyaga qöşildi!`);
-          if (ok) this.render();
         });
       }
 
@@ -1836,11 +1900,20 @@
         heroBgFileEl.addEventListener('change', async (e) => {
           const file = e.target.files[0];
           if (!file) return;
-          const dataUrl = await compressImageFile(file, 1400, 0.80);
-          this.heroBgDraft = dataUrl;
-          if (heroBgUrlEl) heroBgUrlEl.value = dataUrl;
-          if (heroBgPreviewEl) heroBgPreviewEl.src = dataUrl;
-          this.toast('Hero rasmi yuklandi — “Saqlaş” tugmasini bosing');
+          try {
+            const compressed = await compressImageFile(file, 1400, 0.80);
+            let finalUrl = compressed;
+            if (Storage.uploadMedia) {
+              const res = await Storage.uploadMedia(compressed, 'backgrounds', file.name || 'hero-bg.jpg');
+              if (res && res.url) finalUrl = res.url;
+            }
+            this.heroBgDraft = finalUrl;
+            if (heroBgUrlEl) heroBgUrlEl.value = finalUrl;
+            if (heroBgPreviewEl) heroBgPreviewEl.src = finalUrl;
+            this.toast('Hero rasmi yuklandi — “Saqlaş” tugmasini bosing');
+          } catch (err) {
+            this.toast((err && err.message) || 'Hero rasmini yuklaşda xatolik', true);
+          }
         });
       }
       if (resetHeroBgBtn) {
@@ -1862,11 +1935,20 @@
         aboutBgFileEl.addEventListener('change', async (e) => {
           const file = e.target.files[0];
           if (!file) return;
-          const dataUrl = await compressImageFile(file, 1400, 0.80);
-          this.aboutBgDraft = dataUrl;
-          if (aboutBgUrlEl) aboutBgUrlEl.value = dataUrl;
-          if (aboutBgPreviewEl) aboutBgPreviewEl.src = dataUrl;
-          this.toast('Crest bloki rasmi yuklandi — “Saqlaş” tugmasini bosing');
+          try {
+            const compressed = await compressImageFile(file, 1400, 0.80);
+            let finalUrl = compressed;
+            if (Storage.uploadMedia) {
+              const res = await Storage.uploadMedia(compressed, 'backgrounds', file.name || 'about-bg.jpg');
+              if (res && res.url) finalUrl = res.url;
+            }
+            this.aboutBgDraft = finalUrl;
+            if (aboutBgUrlEl) aboutBgUrlEl.value = finalUrl;
+            if (aboutBgPreviewEl) aboutBgPreviewEl.src = finalUrl;
+            this.toast('Crest bloki rasmi yuklandi — “Saqlaş” tugmasini bosing');
+          } catch (err) {
+            this.toast((err && err.message) || 'Crest rasmini yuklaşda xatolik', true);
+          }
         });
       }
       if (resetAboutBgBtn) {

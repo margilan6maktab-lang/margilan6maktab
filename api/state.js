@@ -1,28 +1,15 @@
 // Central State API endpoint (/api/state) for Vercel Serverless & Node deployments
-// Supports:
-// 1. Vercel Blob (BLOB_READ_WRITE_TOKEN)
-// 2. Vercel KV / Upstash Redis (KV_REST_API_URL + KV_REST_API_TOKEN or UPSTASH_REDIS_REST_URL + UPSTASH_REDIS_REST_TOKEN)
-// 3. Writable local/VPS filesystem (data/db.json)
-// 4. Fallback ephemeral /tmp storage on read-only serverless if no external store is configured
+// Primary store: Supabase PostgreSQL (site_state + site_analytics)
+// Fallbacks: Vercel Blob, Vercel KV/Upstash Redis, local data/db.json, or ephemeral /tmp
 'use strict';
 
 const fs = require('fs');
 const path = require('path');
+const sb = require('./_supabase');
 
-const DATA_FILE = path.join(process.cwd(), 'data', 'db.json');
 const TMP_FILE = '/tmp/rentgen6-db.json';
 const BLOB_PATH = 'rentgen6-state.json';
 const REDIS_KEY = 'rentgen6_school_state_v1';
-
-function readSeedFile() {
-  try {
-    if (fs.existsSync(DATA_FILE)) {
-      const raw = fs.readFileSync(DATA_FILE, 'utf8').replace(/^\uFEFF/, '');
-      return JSON.parse(raw);
-    }
-  } catch (_) {}
-  return null;
-}
 
 function getRedisConfig() {
   const url = process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL;
@@ -38,9 +25,7 @@ async function readFromBlob(token) {
     headers: { Authorization: `Bearer ${token}` },
     cache: 'no-store'
   });
-  if (!listRes.ok) {
-    throw new Error(`Blob list failed (${listRes.status})`);
-  }
+  if (!listRes.ok) throw new Error(`Blob list failed (${listRes.status})`);
   const listData = await listRes.json();
   const blobs = Array.isArray(listData.blobs) ? listData.blobs : [];
   const exact = blobs.find((b) => b.pathname === BLOB_PATH) || blobs[0];
@@ -105,7 +90,7 @@ async function writeToRedis(cfg, jsonText) {
 function canWriteDataFile() {
   if (process.env.VERCEL === '1') return false;
   try {
-    const dir = path.dirname(DATA_FILE);
+    const dir = path.dirname(sb.DATA_FILE);
     if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
     fs.accessSync(dir, fs.constants.W_OK);
     return true;
@@ -114,27 +99,16 @@ function canWriteDataFile() {
   }
 }
 
-async function readRawBody(req) {
-  if (req.body && typeof req.body === 'object') return req.body;
-  if (typeof req.body === 'string') return JSON.parse(req.body.replace(/^\uFEFF/, ''));
-  return await new Promise((resolve, reject) => {
-    const chunks = [];
-    req.on('data', (chunk) => chunks.push(chunk));
-    req.on('end', () => {
-      try {
-        const raw = Buffer.concat(chunks).toString('utf8').replace(/^\uFEFF/, '');
-        resolve(raw ? JSON.parse(raw) : null);
-      } catch (err) {
-        reject(err);
-      }
-    });
-    req.on('error', reject);
-  });
+function isEmptyAnalytics(a) {
+  if (!a || typeof a !== 'object') return true;
+  const d = Object.keys(a.daily || {}).length;
+  const m = Object.keys(a.monthly || {}).length;
+  const y = Object.keys(a.yearly || {}).length;
+  return d === 0 && m === 0 && y === 0;
 }
 
 module.exports = async function handler(req, res) {
-  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
-  res.setHeader('Pragma', 'no-cache');
+  sb.applyNoCacheHeaders(res);
 
   if (req.method === 'OPTIONS') {
     res.statusCode = 204;
@@ -142,18 +116,28 @@ module.exports = async function handler(req, res) {
     return;
   }
 
+  const supa = sb.getConfig();
   const blobToken = process.env.BLOB_READ_WRITE_TOKEN;
   const redisCfg = getRedisConfig();
-  const fileWritable = !blobToken && !redisCfg && canWriteDataFile();
+  const useSupabase = supa.hasSupabaseRead || supa.hasSupabaseWrite;
+  const fileWritable = !useSupabase && !blobToken && !redisCfg && canWriteDataFile();
 
-  const storageMode = blobToken
-    ? 'vercel-blob'
-    : redisCfg
-      ? 'redis'
-      : fileWritable
-        ? 'file'
-        : 'tmp';
-  const persistent = storageMode !== 'tmp';
+  let storageMode = 'tmp';
+  let persistent = false;
+
+  if (useSupabase) {
+    storageMode = supa.hasSupabaseWrite ? 'supabase' : 'supabase-readonly';
+    persistent = supa.hasSupabaseWrite;
+  } else if (blobToken) {
+    storageMode = 'vercel-blob';
+    persistent = true;
+  } else if (redisCfg) {
+    storageMode = 'redis';
+    persistent = true;
+  } else if (fileWritable) {
+    storageMode = 'file';
+    persistent = true;
+  }
 
   res.setHeader('X-Storage-Mode', storageMode);
   res.setHeader('X-Storage-Persistent', persistent ? 'true' : 'false');
@@ -161,12 +145,49 @@ module.exports = async function handler(req, res) {
   try {
     if (req.method === 'GET') {
       let state = null;
-      if (blobToken) {
+
+      if (useSupabase) {
+        try {
+          const [dbState, dbAnalytics] = await Promise.all([
+            sb.readStateRow(supa),
+            sb.readAnalyticsRow(supa)
+          ]);
+
+          if (dbState && dbState.texts && dbState.settings) {
+            state = dbState;
+            if (dbAnalytics && !isEmptyAnalytics(dbAnalytics)) {
+              state.analytics = dbAnalytics;
+            } else if (state.analytics && !isEmptyAnalytics(state.analytics) && supa.hasSupabaseWrite) {
+              try {
+                await sb.writeAnalyticsRow(supa, state.analytics);
+              } catch (_) {}
+            }
+          } else {
+            const seed = sb.readSeedFile();
+            if (seed && seed.texts && seed.settings) {
+              state = seed;
+              if (supa.hasSupabaseWrite) {
+                try {
+                  await sb.writeStateRow(supa, seed);
+                  if (seed.analytics && !isEmptyAnalytics(seed.analytics) && isEmptyAnalytics(dbAnalytics)) {
+                    await sb.writeAnalyticsRow(supa, seed.analytics);
+                  }
+                } catch (_) {}
+              }
+            }
+          }
+        } catch (supaErr) {
+          res.setHeader('X-Storage-Mode', 'supabase-error');
+          res.setHeader('X-Storage-Persistent', 'false');
+          res.setHeader('X-Storage-Error', encodeURIComponent(supaErr.message || 'Supabase error'));
+          state = sb.readSeedFile();
+        }
+      } else if (blobToken) {
         state = await readFromBlob(blobToken);
       } else if (redisCfg) {
         state = await readFromRedis(redisCfg);
       } else if (fileWritable) {
-        state = readSeedFile();
+        state = sb.readSeedFile();
       } else if (fs.existsSync(TMP_FILE)) {
         try {
           state = JSON.parse(fs.readFileSync(TMP_FILE, 'utf8').replace(/^\uFEFF/, ''));
@@ -174,59 +195,99 @@ module.exports = async function handler(req, res) {
       }
 
       if (!state) {
-        state = readSeedFile();
+        state = sb.readSeedFile();
       }
 
-      res.setHeader('Content-Type', 'application/json; charset=utf-8');
-      res.statusCode = 200;
-      res.end(JSON.stringify(state));
+      sb.sendJson(res, 200, state);
       return;
     }
 
     if (req.method === 'POST' || req.method === 'PUT') {
       let payload = null;
       try {
-        payload = await readRawBody(req);
+        payload = await sb.readRawBody(req);
       } catch (_) {
-        res.setHeader('Content-Type', 'application/json; charset=utf-8');
-        res.statusCode = 400;
-        res.end(JSON.stringify({ ok: false, error: 'Invalid JSON payload' }));
+        sb.sendJson(res, 400, { ok: false, error: 'Invalid JSON payload' });
         return;
       }
 
       if (!payload || typeof payload !== 'object' || !payload.texts || !payload.settings) {
-        res.setHeader('Content-Type', 'application/json; charset=utf-8');
-        res.statusCode = 400;
-        res.end(JSON.stringify({ ok: false, error: 'Incomplete state object' }));
+        sb.sendJson(res, 400, { ok: false, error: 'Incomplete state object' });
+        return;
+      }
+
+      let currentState = null;
+      if (useSupabase) {
+        try {
+          currentState = await sb.readStateRow(supa);
+        } catch (_) {}
+      } else if (blobToken) {
+        try { currentState = await readFromBlob(blobToken); } catch (_) {}
+      } else if (redisCfg) {
+        try { currentState = await readFromRedis(redisCfg); } catch (_) {}
+      } else if (fileWritable) {
+        currentState = sb.readSeedFile();
+      } else if (fs.existsSync(TMP_FILE)) {
+        try { currentState = JSON.parse(fs.readFileSync(TMP_FILE, 'utf8').replace(/^\uFEFF/, '')); } catch (_) {}
+      }
+      if (!currentState) {
+        currentState = sb.readSeedFile();
+      }
+
+      if (!sb.verifyAdminRequest(req, currentState)) {
+        sb.sendJson(res, 401, {
+          ok: false,
+          error: 'Avtorizatsiya talab qilinadi yoki sessiya eskirgan. Admin panelga qaytadan kiring.'
+        });
+        return;
+      }
+
+      if (!payload.updatedAt) {
+        payload.updatedAt = Date.now();
+      }
+
+      if (useSupabase) {
+        if (!supa.hasSupabaseWrite) {
+          sb.sendJson(res, 500, {
+            ok: false,
+            error: 'Vercel Environment Variables da SUPABASE_SERVICE_ROLE_KEY kiritilmagan!'
+          });
+          return;
+        }
+        await sb.writeStateRow(supa, payload);
+        sb.sendJson(res, 200, {
+          ok: true,
+          persistent: true,
+          storage: 'supabase',
+          updatedAt: payload.updatedAt
+        });
         return;
       }
 
       const jsonText = JSON.stringify(payload);
-
       if (blobToken) {
         await writeToBlob(blobToken, jsonText);
       } else if (redisCfg) {
         await writeToRedis(redisCfg, jsonText);
       } else if (fileWritable) {
-        const tmp = DATA_FILE + '.tmp';
+        const tmp = sb.DATA_FILE + '.tmp';
         fs.writeFileSync(tmp, jsonText, 'utf8');
-        fs.renameSync(tmp, DATA_FILE);
+        fs.renameSync(tmp, sb.DATA_FILE);
       } else {
         fs.writeFileSync(TMP_FILE, jsonText, 'utf8');
       }
 
-      res.setHeader('Content-Type', 'application/json; charset=utf-8');
-      res.statusCode = 200;
-      res.end(JSON.stringify({ ok: true, persistent, storage: storageMode }));
+      sb.sendJson(res, 200, {
+        ok: true,
+        persistent,
+        storage: storageMode,
+        updatedAt: payload.updatedAt
+      });
       return;
     }
 
-    res.statusCode = 405;
-    res.setHeader('Content-Type', 'application/json; charset=utf-8');
-    res.end(JSON.stringify({ ok: false, error: 'Method not allowed' }));
+    sb.sendJson(res, 405, { ok: false, error: 'Method not allowed' });
   } catch (err) {
-    res.statusCode = 500;
-    res.setHeader('Content-Type', 'application/json; charset=utf-8');
-    res.end(JSON.stringify({ ok: false, error: err.message || 'Server error' }));
+    sb.sendJson(res, 500, { ok: false, error: err.message || 'Server error' });
   }
 };

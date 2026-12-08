@@ -45,8 +45,9 @@
 
     async trackCurrentRoute(isInitial) {
       try {
-        const now = new Date();
-        const dayKey = now.toISOString().slice(0, 10);
+        const dayKey = Storage.getLocalDateKeys
+          ? Storage.getLocalDateKeys().dayKey
+          : new Date().toISOString().slice(0, 10);
         let isNewVisit = false;
         if (isInitial) {
           const prev = global.localStorage.getItem('rentgen6_visit_day');
